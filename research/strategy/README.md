@@ -29,6 +29,16 @@ The second runs the full suite.
   the decision point first. It gets `not_ready` immediately and can keep
   its current plan. The same `c1` reply arrives later and is discarded.
 
+## What to measure
+
+For a comparison with a deterministic bot, first run the same sequence
+of decisions with advice disabled. Then offer the same options and vary
+only the reply time. Record how often the planner accepted a suggestion,
+how often it kept its original plan, and whether the bot reached the
+goal. Separate suggestions that arrived too late from choices rejected
+after the world changed. Otherwise a run in which the model never got
+a say can look like evidence about the quality of its decisions.
+
 ## Reuse the experiment
 
 Start with [`createHarness`](./strategic-active-canary.test.mjs#L130).

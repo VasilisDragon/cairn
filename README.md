@@ -227,6 +227,13 @@ The frozen skill vocabulary (full schema in `src/skills/schema.js`):
 Each skill returns `{ ok: boolean, reason: string, state: snapshot }`.
 The advisor sees only this contract — never raw Mineflayer APIs.
 
+### What if the model replies too late?
+
+In this [standalone experiment](research/strategy/README.md), a bot can
+stick to its plan or detour through a village. Try both reply timings
+with a simulated model and see when a choice expires. The live bot
+doesn't load this experiment.
+
 ## Status
 
 Honest current state, by maturity tier:

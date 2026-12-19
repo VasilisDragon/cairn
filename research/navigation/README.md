@@ -13,15 +13,25 @@ the standalone voxel library.
 
 ## The single block was real
 
-On May 28 a separate Mineflayer mining test checked a natural landing, then
-placed a grass block and teleported the player **seven blocks above** that
-landing. The shaft search couldn't find a safe entrance. The next setup
-found the leftover block, zero walkable neighbors and no route to the test
-resource. It stopped before planning. I excluded both from shaft diagnosis.
-Neither appears in this CSV.
+On May 28 I spotted the bot on an elevated 1×1 grass block after a failed
+Mineflayer iron-pickaxe test. I repeated the same goal from a point about
+three blocks away horizontally and six blocks lower, where I'd checked the
+ground myself. The bot made the pickaxe. Both runs used the teleport
+helper. The starting position changed and the bot made its own decisions,
+so this pair alone can't tell us what caused the failure.
+
+A separate shaft test caught the problem in the setup itself. The runner
+checked a landing on oak leaves with four walkable neighbors and a path
+to a log, then placed a grass block and teleported the player **seven
+blocks above** that landing. The shaft search couldn't find a safe entrance. The next
+setup found the leftover block, zero walkable neighbors and no route to
+the resource. It stopped before planning. I excluded both attempts from
+shaft diagnosis. None of these Mineflayer runs appear in the Fabric CSV.
 
 The optional `--setup-teleport` in the [advisor runner](../../scripts/advisor-live-plan.js)
-and [iron verifier](../../scripts/iron-tier-verify-live.js) can still place a grass block.
+and [iron verifier](../../scripts/iron-tier-verify-live.js) can still place
+a grass block. In later experiments I removed that step and checked
+neighboring terrain at the same height and one block up or down.
 When testing natural terrain, check what the runner changes after preflight.
 Record the settled position, supporting block, adjacent exits and a reachable
 target before counting an attempt. Reset setup changes between runs.

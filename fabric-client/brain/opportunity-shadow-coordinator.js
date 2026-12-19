@@ -5,7 +5,7 @@ import {
   FabricWorldMemoryStore,
   resolveFabricWorldMemoryScope,
 } from './mission-world-memory.js';
-import { OpportunityRoutePlanner } from './opportunity-route-planner.js';
+import { OpportunityRoutePlanner } from '@vasilisdragon/opportunity-route-planner';
 import {
   VILLAGE_AGGREGATE_MEMBER_LIMITS,
   villageOpportunityInventoryFingerprint,

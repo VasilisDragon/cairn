@@ -39,6 +39,7 @@
     "phase3": "node --env-file=./config/low-impact-node.env --v8-pool-size=1 --import ./scripts/resource-lock-bootstrap.js test/phase3_calibration.js"
   },
   "dependencies": {
+    "@vasilisdragon/opportunity-route-planner": "https://github.com/VasilisDragon/opportunity-route-planner/releases/download/v0.1.0/vasilisdragon-opportunity-route-planner-0.1.0.tgz",
     "mineflayer": "^4.37.1",
     "mineflayer-pathfinder": "^2.4.5",
     "mineflayer-collectblock": "^1.6.0",

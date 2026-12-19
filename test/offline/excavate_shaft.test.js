@@ -272,6 +272,61 @@ test('excavate_shaft stages away from an open first staircase step', async () =>
   ]);
 });
 
+test('excavate_shaft stages to a lower natural entrance and digs from the new elevation', async () => {
+  const bot = makeBot({
+    blocks: {
+      '0,65,0': 'oak_leaves',
+      '1,62,0': 'grass_block',
+      '1,63,0': 'air',
+      '1,64,0': 'air',
+    },
+  });
+
+  const result = await runExcavateShaft(bot, {
+    targetY: 62, direction: 'north', maxDepth: 2, hazardScanDepth: 1,
+  }, ctx());
+
+  assert.equal(result.ok, true);
+  assert.equal(result.startStaging.moved, true);
+  assert.deepEqual(result.entryPosition, { x: 1, y: 63, z: 0 });
+  assert.equal(key(bot.records.walks[0]), '1,63,0');
+  assert.deepEqual(bot.records.dug, ['1,64,-1', '1,63,-1', '1,62,-1']);
+});
+
+test('excavate_shaft can start two blocks higher but ignores a closer entrance three blocks up', async () => {
+  const bot = makeBot({
+    blocks: { '0,65,-1': 'oak_leaves' },
+    airBlocks: ['1,67,0', '1,68,0', '2,66,0', '2,67,0'],
+  });
+
+  const result = await runExcavateShaft(bot, {
+    targetY: 63, direction: 'north', maxDepth: 4, hazardScanDepth: 1,
+  }, ctx());
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.entryPosition, { x: 2, y: 66, z: 0 });
+  assert.equal(result.steps, 3);
+});
+
+test('excavate_shaft rejects alternate elevations outside the descent budget or without safe footing', async () => {
+  const bot = makeBot({
+    blocks: { '0,65,-1': 'oak_leaves', '3,62,0': 'magma_block' },
+    airBlocks: [
+      '1,62,0', '1,63,0', // Already at target Y.
+      '2,65,0', '2,66,0', // Would require three steps.
+      '3,63,0', '3,64,0', // Within depth, but unsafe support.
+    ],
+  });
+
+  const result = await runExcavateShaft(bot, {
+    targetY: 62, direction: 'north', maxDepth: 2, hazardScanDepth: 1,
+  }, ctx());
+
+  assert.equal(result.code, 'no_safe_shaft_start_within_radius');
+  assert.deepEqual(bot.records.walks, []);
+  assert.deepEqual(bot.records.dug, []);
+});
+
 test('excavate_shaft fails clearly when no safe shaft start is nearby', async () => {
   const bot = makeBot({
     blocks: {

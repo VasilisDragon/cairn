@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import mcDataLoader from 'minecraft-data';
 
 import { run as runMineWithProgression } from '../../src/skills/mine_with_progression.js';
+import { createWorldActionAuthorization } from '../../src/state/world_action_authorization.js';
 
 const registry = mcDataLoader('1.21.4');
 
@@ -516,6 +517,46 @@ test('mine_with_progression includes optional iron sword only when surplus resou
     'excavate_shaft:-58',
     'mine_until:diamond_ore:1',
   ]);
+});
+
+test('mine_with_progression reuses only present and authorized workstations on replan', async () => {
+  const table = { name: 'crafting_table', position: pos(1, 64, 0) };
+  const furnace = { name: 'furnace', position: pos(3, 64, 0) };
+  const worldIdentity = 'progression-fixture';
+  for (const [stations, trusted, expectedPlacements, furnaceMaxDistance] of [
+    [[table, furnace], [table, furnace], []],
+    [[table, furnace], [table, furnace], ['furnace'], 2],
+    [[table, furnace], [table], ['furnace']],
+    [[table, furnace], [furnace], ['crafting_table']],
+    [[furnace], [table, furnace], ['crafting_table']],
+  ]) {
+    const harness = makeHarness({ stone_pickaxe: 1, raw_iron: 3, coal: 1, stick: 2, cobblestone: 8 });
+    harness.bot.findBlocks = ({ matching, maxDistance }) => stations
+      .filter(({ name, position }) => matching === registry.blocksByName[name].id
+        && position.distanceTo(harness.bot.entity.position) <= maxDistance)
+      .map(({ position }) => position);
+    harness.bot.blockAt = position => stations.find(block => block.position.distanceTo(position) === 0);
+    const runtimeContext = {
+      placedWorkstations: { crafting_table: table.position, furnace: furnace.position },
+      worldActionAuthorization: createWorldActionAuthorization({
+        worldIdentity,
+        operatorAnchors: trusted.map(({ name, position }) => ({
+          kind: 'workstation', blockName: name, position, dimension: 'overworld', worldIdentity,
+        })),
+      }),
+    };
+    const result = await runMineWithProgression(harness.bot, {
+      ores: ['iron_ore'], count: 3, optionalCrafts: ['iron_pickaxe'], furnaceMaxDistance,
+    }, ctx({ runtimeContext, skillRunners: harness.skillRunners }));
+    assert.equal(result.ok, true);
+    const placed = harness.records.filter(entry => entry.skill === 'place_workstation');
+    assert.deepEqual(placed.map(entry => entry.params.workstation), expectedPlacements);
+    if (!expectedPlacements.length) {
+      assert.deepEqual(harness.records.map(callKey), [
+        'smelt:raw_iron->iron_ingot:3', 'craft:iron_pickaxe:1', 'equip:iron_pickaxe:hand',
+      ]);
+    }
+  }
 });
 
 test('mine_with_progression treats explicit optionalCrafts as required outputs', async () => {

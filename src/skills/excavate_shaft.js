@@ -26,6 +26,7 @@ const DEFAULT_DIG_TIMEOUT_MS = 30000;
 const DEFAULT_WALK_TIMEOUT_MS = 45000;
 const DEFAULT_STAGE_WALK_TIMEOUT_MS = 12000;
 const SHAFT_START_SEARCH_RADIUS = 7;
+const SHAFT_START_VERTICAL_SEARCH_RADIUS = 2;
 const SHAFT_START_FORWARD_CLEARANCE = 3;
 const SHAFT_START_DROP_SCAN_DEPTH = 2;
 const DIG_GROUND_WAIT_MS = 1500;
@@ -108,7 +109,7 @@ export async function run(bot, params = {}, ctx = {}) {
 
     const needsFreshStart = wasFreshStart || !s.initialized || !inspectExcavationContinuity(s, currentFeet(bot)).ok;
     if (needsFreshStart) {
-      const staged = await stageToSafeShaftStart(bot, ctx, direction, acq?.token);
+      const staged = await stageToSafeShaftStart(bot, ctx, direction, acq?.token, targetY, maxDepth);
       if (staged.preempted) return preempted(bot, ctx, staged.reason);
       if (!staged.ok) {
         return {
@@ -306,7 +307,7 @@ async function moveOffStepDownTarget(bot, ctx, step, ownerToken) {
   return { ok: true, moved: true };
 }
 
-async function stageToSafeShaftStart(bot, ctx, direction, ownerToken) {
+async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, targetY, maxDepth) {
   const origin = currentFeet(bot);
   const current = inspectShaftStart(bot, origin, direction, { currentFeet: origin });
   if (current.ok) {
@@ -333,7 +334,7 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken) {
     };
   }
 
-  const candidates = findShaftStartCandidates(bot, origin, direction);
+  const candidates = findShaftStartCandidates(bot, origin, direction, targetY, maxDepth);
   const walkFailures = [];
   for (const candidate of candidates) {
     const walked = await walkTo(bot, ctx, centerPosition(candidate.position), ownerToken, {
@@ -350,6 +351,10 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken) {
     }
 
     const arrived = currentFeet(bot);
+    if (!positionsEqual(arrived, candidate.position)) {
+      walkFailures.push({ position: candidate.position, arrived, reason: 'shaft start not reached' });
+      continue;
+    }
     const arrivedInspection = inspectShaftStart(bot, arrived, direction, { currentFeet: arrived });
     if (!arrivedInspection.ok) {
       walkFailures.push({
@@ -380,32 +385,39 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken) {
     reason: `no_safe_shaft_start_within_radius: no reachable safe staircase start within ${SHAFT_START_SEARCH_RADIUS} blocks of ${formatBlock(origin)}`,
     origin,
     radius: SHAFT_START_SEARCH_RADIUS,
+    verticalRadius: SHAFT_START_VERTICAL_SEARCH_RADIUS,
     originalInspection: current,
     candidateCount: candidates.length,
     walkFailures,
   };
 }
 
-function findShaftStartCandidates(bot, origin, direction) {
+function findShaftStartCandidates(bot, origin, direction, targetY, maxDepth) {
   const candidates = [];
+  // An entrance must leave at least one descent step and still fit the depth budget.
+  const minY = Math.max(origin.y - SHAFT_START_VERTICAL_SEARCH_RADIUS, targetY + 1);
+  const maxY = Math.min(origin.y + SHAFT_START_VERTICAL_SEARCH_RADIUS, targetY + maxDepth);
   for (let dx = -SHAFT_START_SEARCH_RADIUS; dx <= SHAFT_START_SEARCH_RADIUS; dx += 1) {
     for (let dz = -SHAFT_START_SEARCH_RADIUS; dz <= SHAFT_START_SEARCH_RADIUS; dz += 1) {
       if (dx === 0 && dz === 0) continue;
       const distance = Math.abs(dx) + Math.abs(dz);
       if (distance > SHAFT_START_SEARCH_RADIUS) continue;
-      const position = { x: origin.x + dx, y: origin.y, z: origin.z + dz };
-      const inspection = inspectShaftStart(bot, position, direction, { currentFeet: origin });
-      if (!inspection.ok) continue;
-      candidates.push({
-        position,
-        inspection,
-        distance,
-        forwardClearance: inspection.forwardClearance,
-      });
+      for (let y = minY; y <= maxY; y += 1) {
+        const position = { x: origin.x + dx, y, z: origin.z + dz };
+        const inspection = inspectShaftStart(bot, position, direction, { currentFeet: origin });
+        if (!inspection.ok) continue;
+        candidates.push({
+          position,
+          distance,
+          verticalOffset: Math.abs(y - origin.y),
+          forwardClearance: inspection.forwardClearance,
+        });
+      }
     }
   }
   candidates.sort((a, b) => (
     a.distance - b.distance
+    || a.verticalOffset - b.verticalOffset
     || b.forwardClearance - a.forwardClearance
     || a.position.x - b.position.x
     || a.position.z - b.position.z
@@ -763,6 +775,11 @@ async function walkTo(bot, ctx, position, ownerToken, options = {}) {
       allowSprinting: false,
     });
     if (!movementConfig.ok) return failed(bot, ctx, `${movementConfig.reason}: ${errorMessage(movementConfig.error)}`);
+    if (phase === 'excavate_shaft.staging') {
+      movementConfig.movements.canDig = false;
+      movementConfig.movements.allow1by1towers = false;
+      movementConfig.movements.scafoldingBlocks = [];
+    }
     const installed = setPathfinderGoal(bot, ownerToken, goal, { movements: movementConfig.movements }, { skill: 'excavate_shaft' });
     if (!installed.ok) return failed(bot, ctx, `pathfinder setGoal failed during excavate_shaft: ${installed.message}`);
     const reached = await awaitGoalReached(bot, ctx.signal, timeoutMs, { ownerToken });

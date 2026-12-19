@@ -9,6 +9,27 @@ This is a standalone experiment. Cairn's live bot doesn't load it. The
 tests use synthetic game state and a simulated model. They exercise timing
 and decision rules. Whether the advice improves gameplay is still open.
 
+## What I saw with live model calls
+
+These figures come from a separate Fabric adapter experiment on May 30,
+2026. The client kept ticking while it waited for DeepSeek.
+
+| Setup | First round trip | Second round trip | Observed behavior |
+| --- | ---: | ---: | --- |
+| No injected delay | 3,964 ms | 6,052 ms | A second navigation instruction replaced the first while it was still active. |
+| 3,000 ms injected delay | 9,677 ms | 6,397 ms | The first instruction reached its 2,500 ms lifetime and the client stopped while waiting. |
+
+The second row includes the artificial delay. Both the delay and the
+instruction lifetime changed. Four calls give timing examples, not a
+latency distribution.
+
+Across related runs, the strict parser accepted 14 of 19 replies before
+several changes and 10 of 10 on the first try afterward. No repair was
+needed in those ten. Four came from a run that left a build process
+behind. I counted the replies for parsing and excluded that run from
+cleanup evidence. These samples cannot isolate the effect of any one
+change or tell us whether the bot chose better routes.
+
 ## Try both timings
 
 Run these from the repository root with Node.js 22 or newer. Node's built-in

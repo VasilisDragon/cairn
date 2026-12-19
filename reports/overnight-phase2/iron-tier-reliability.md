@@ -22,6 +22,13 @@ Across those five successful close-out runs, every run ended with:
 
 ## Evidence Matrix
 
+These five successes used controlled setups. All requested a grass block
+under the teleport target. The jungle and hilly logs report a block change,
+and the forest runs used a prepared starter pad. The records do not establish
+an isolated platform in those five runs. A [separate setup investigation](../../research/navigation/README.md)
+found one the following day. Use this matrix for the recorded item, survival
+and telemetry checks. Natural-spawn performance remains a separate question.
+
 | Terrain | Report | Result | Advisor calls | Cost USD | Skill runtime | Failed skills | Notes |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
 | Forest starter | `forest-starter-attempt-19` | success | 4 | 0.071278 | 214014ms | 4 | Recovered from stale `jungle_log` selection, one JSON truncation, and one shaft open-air hazard. |

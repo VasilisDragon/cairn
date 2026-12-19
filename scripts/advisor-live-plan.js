@@ -204,6 +204,8 @@ export function buildAdvisorLivePlanConfig({
   const requestedModel = nonEmptyString(env.DEEPSEEK_MODEL) || nonEmptyString(deepseek?.model) || null;
   const childEnv = { ...process.env };
   childEnv.DEEPSEEK_MODEL = ADVISOR_LIVE_PLAN_MODEL;
+  if (opts.setupTeleport) childEnv.MCBOT_VERIFY_START = '1';
+  else delete childEnv.MCBOT_VERIFY_START;
   if (hasStartupSetup(opts)) {
     childEnv.MCBOT_STARTUP_DELAY_MS = String(opts.startupDelayMs || DEFAULT_STARTUP_DELAY_MS);
   } else if (opts.startupDelayMs > 0) {
@@ -274,7 +276,7 @@ export function createAdvisorLivePlanReport(runConfig, now = new Date()) {
       summary: '',
     },
     outcome: 'running',
-    attemptsMade: 1,
+    attemptsMade: runConfig.options.setupTeleport ? 0 : 1,
     mission: {
       targetLogCount: 10,
       woodTargets: [],
@@ -338,6 +340,9 @@ export function createAdvisorLivePlanReport(runConfig, now = new Date()) {
         requested: hasStartupSetup(runConfig.options),
         completed: false,
         actions: [],
+        ...(runConfig.options.setupTeleport && {
+          startCheck: { expected: teleportFeet(runConfig.options.setupTeleport), ok: false, reason: 'awaiting_setup' },
+        }),
       },
       quietBaseline: {
         requested: runConfig.options.setupQuietBaseline === true,
@@ -367,6 +372,16 @@ export function updateAdvisorLivePlanReportFromRecord(report, record) {
   const position = positionFromRecord(record);
   if (position) report.diagnostics.latestPosition = position;
   updateTimingFromRecord(report, record);
+
+  if (evt === 'main.test-start' && report.diagnostics.setup.startCheck) {
+    const setup = report.diagnostics.setup;
+    const { expected } = setup.startCheck;
+    setup.startCheck = { ...record.check, expected };
+    const landing = record.check?.ok === true && positionFromRecord(record.check);
+    setup.completed = Boolean(landing);
+    if (landing) report.diagnostics.latestPosition = landing;
+    report.attemptsMade = setup.completed ? 1 : 0;
+  }
 
   if (evt === 'llm.request') {
     report.noApiCall = false;
@@ -560,6 +575,14 @@ async function runStartupSetup(opts) {
   return results;
 }
 
+// The admin command rounds to three decimals. Integer X/Z arguments to /tp
+// select the block center, while Y is the actual height of the feet.
+function teleportFeet({ x, y, z }) {
+  const round = n => Math.round(n * 1000) / 1000;
+  const center = n => Number.isInteger(n) ? n + 0.5 : n;
+  return { x: center(round(x)), y: round(y), z: center(round(z)) };
+}
+
 export function buildStartupSetupPlans(opts) {
   const plans = [];
   if (opts.setupQuietBaseline) {
@@ -568,29 +591,12 @@ export function buildStartupSetupPlans(opts) {
     plans.push(buildLiveAdminPlan(['clear-non-players']));
   }
   if (opts.setupTeleport) {
-    const safe = safeTeleportColumn(opts.setupTeleport);
-    plans.push(buildLiveAdminPlan([
-      'raw',
-      `minecraft:forceload add ${safe.x} ${safe.z}`,
-    ]));
-    plans.push(buildLiveAdminPlan([
-      'raw',
-      `minecraft:setblock ${safe.x} ${safe.y - 1} ${safe.z} minecraft:grass_block replace`,
-    ]));
-    plans.push(buildLiveAdminPlan([
-      'raw',
-      `minecraft:fill ${safe.x} ${safe.y} ${safe.z} ${safe.x} ${safe.y + 1} ${safe.z} minecraft:air replace`,
-    ]));
     plans.push(buildLiveAdminPlan([
       'teleport-player',
       'MCBot',
       String(opts.setupTeleport.x),
       String(opts.setupTeleport.y),
       String(opts.setupTeleport.z),
-    ]));
-    plans.push(buildLiveAdminPlan([
-      'raw',
-      `minecraft:forceload remove ${safe.x} ${safe.z}`,
     ]));
   }
   if (opts.setupClearAll) {
@@ -627,14 +633,6 @@ export function buildStartupSetupPlans(opts) {
   return plans;
 }
 
-function safeTeleportColumn(position) {
-  return {
-    x: Math.floor(Number(position.x)),
-    y: Math.floor(Number(position.y)),
-    z: Math.floor(Number(position.z)),
-  };
-}
-
 export function buildQuietBaselineRestorePlan(opts = {}) {
   const originalDifficulty = safeDifficultyName(opts.originalDifficulty);
   if (!originalDifficulty) return { ok: false, reason: 'original difficulty required for quiet-baseline restore' };
@@ -651,7 +649,7 @@ export function parseDifficultyFromAdminResult(result = {}) {
 }
 
 function markStartupSetupComplete(report, results, opts = {}) {
-  report.diagnostics.setup.completed = true;
+  report.diagnostics.setup.completed = !opts.setupTeleport;
   report.diagnostics.setup.actions = results;
   if (opts.setupQuietBaseline) {
     report.diagnostics.quietBaseline.originalDifficulty = opts.quietBaselineOriginalDifficulty || null;
@@ -698,6 +696,13 @@ export function finalizeAdvisorLivePlanReport(report, extra = {}) {
   const itemGoal = livePlanItemGoal(report.goal);
   const itemGoalResult = evaluateItemGoal(report, itemGoal);
   if (itemGoalResult) report.mission.itemGoal = itemGoalResult;
+  if (report.diagnostics.setup.startCheck && !report.diagnostics.setup.completed) {
+    report.ok = false;
+    report.outcome = 'invalid';
+    report.status = 'setup_failed';
+    finalizeTimingReport(report);
+    return report;
+  }
   if (advisorLivePlanBotDisconnected(report)) {
     report.ok = false;
     report.outcome = 'partial';
@@ -809,7 +814,7 @@ export async function runAdvisorLivePlan(runConfig) {
     child = spawn(runConfig.command.executable, runConfig.command.args, {
       cwd: runConfig.command.cwd,
       env: runConfig.command.env || process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: runConfig.options.setupTeleport ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {
     const message = err?.message || String(err);
@@ -934,6 +939,24 @@ export async function runAdvisorLivePlan(runConfig) {
 
   const onReportRecord = (record) => {
     const evt = record?.evt;
+    if (evt === 'main.test-start') {
+      setupDone = report.diagnostics.setup.completed;
+      if (setupDone) {
+        emitReporterEvent('advisor-live-plan.startup-setup.done', report.diagnostics.setup);
+      } else {
+        finalLogSeen = true;
+        setupError = record.check?.reason || 'unverified_test_start';
+        markLiveEvidenceIncomplete(report, 'wrapper_fatal_error');
+      }
+      try {
+        writeReport({ final: false });
+      } catch (err) {
+        setupError = `start checkpoint write failed: ${err.message}`;
+        markLiveEvidenceIncomplete(report, 'wrapper_fatal_error');
+        stopChild(child, setupError);
+      }
+      return;
+    }
     if (isAdvisorLivePlanBotDisconnectRecord(record)) {
       scheduleBotDisconnectStop(record);
       return;
@@ -1011,8 +1034,17 @@ export async function runAdvisorLivePlan(runConfig) {
       emitReporterEvent('advisor-live-plan.startup-setup.start', {});
       const result = await runStartupSetup(runConfig.options);
       markStartupSetupComplete(report, result, runConfig.options);
-      setupDone = true;
-      emitReporterEvent('advisor-live-plan.startup-setup.done', report.diagnostics.setup);
+      setupDone = report.diagnostics.setup.completed;
+      if (runConfig.options.setupTeleport) {
+        if (result.some(action => action.dryRun)) throw new Error('cannot verify a dry-run teleport');
+        child.send({
+          type: 'verify-test-start',
+          expected: report.diagnostics.setup.startCheck.expected,
+          timeoutMs: runConfig.options.positionWaitMs,
+        });
+      }
+      emitReporterEvent(setupDone ? 'advisor-live-plan.startup-setup.done'
+        : 'advisor-live-plan.startup-setup.verifying', report.diagnostics.setup);
       writeReport({ final: false });
     } catch (err) {
       setupError = err?.message || String(err);
@@ -1749,6 +1781,8 @@ export function renderAdvisorLivePlanMarkdown(report) {
     '',
     `- status: ${report.status}`,
     `- outcome: ${report.outcome}`,
+    ...(report.diagnostics?.setup?.startCheck
+      ? [`- test start: ${JSON.stringify(report.diagnostics.setup.startCheck)}`] : []),
     `- goal: ${report.goal}`,
     `- attempts made: ${report.attemptsMade}`,
     `- account: ${report.account?.username || ''} (${report.account?.auth || ''})`,
@@ -2040,6 +2074,9 @@ function usageText() {
     '       [--setup-damage-delay-ms N]',
     '       [--startup-delay-ms N]',
     '       [--dry-run]',
+    '',
+    '--setup-teleport requires a dry, grounded start with two walkable exits.',
+    '--position-wait-ms bounds the landing check after setup and the startup delay.',
     '',
     'Required for a real run: MCBOT_LIVE_TESTS=1, MCBOT_ALLOW_DEEPSEEK=1,',
     'DEEPSEEK_API_KEY, MCBOT_LIVE_ADMIN_OK=1, and MCBOT_RCON_PASSWORD.',

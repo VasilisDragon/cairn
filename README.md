@@ -247,8 +247,8 @@ Honest current state, by maturity tier:
   `iron_pickaxe` via the `mine_with_progression` composer. 5 successful
   close-out runs across forest, jungle, and hilly fixtures (3/3 forest,
   1/1 jungle, 1/2 hilly after a fixture-coordinate retry); ~$0.06
-  advisor spend per run; reproducible via
-  `scripts/iron-tier-verify-live.js` behind `MCBOT_LIVE_TESTS=1`.
+  advisor spend per run. These were controlled setups. The current
+  [start checks](#verified-test-starts) differ from the original harness.
   Matrix: [reports/overnight-phase2/iron-tier-reliability.md](reports/overnight-phase2/iron-tier-reliability.md)
 - F1: real DeepSeek frontier-model call captured, validated, replayed
 - F2: live `gather 10 oak logs` end-to-end with cost ceiling enforced
@@ -457,6 +457,22 @@ npm run test:all       # Above, plus gated live phase2 fixture
 Live fixtures (A–K scenarios) are gated behind `MCBOT_LIVE_TESTS=1` and
 require RCON credentials. See [`docs/test-harness-plugin.md`](docs/test-harness-plugin.md)
 for the plugin-backed scenario runner.
+
+### Verified test starts
+
+For `scripts/iron-tier-verify-live.js` and `scripts/advisor-live-plan.js`,
+give `--setup-teleport X Y Z` the intended feet position. Integer X and Z
+select the block center. The teleport leaves the terrain alone. Explicit
+`--setup-block` commands and the iron verifier's `--setup-starter-wood-fixture`
+still change it, so use a disposable world for prepared fixtures.
+
+The mission bot must observe the server move and then hold the requested
+position within 0.25 blocks for three physics ticks after setup. It needs
+dry footing, headroom and two adjacent exits within one step up or down.
+The check waits up to `--position-wait-ms` (default 60 seconds) after setup
+and the startup delay. Inspect `diagnostics.setup.startCheck` for expected
+and observed coordinates. A failed check records `setup_failed` with zero
+mission attempts. It never asks the advisor to plan from another location.
 
 ## Technology
 

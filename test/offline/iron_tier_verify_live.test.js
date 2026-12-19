@@ -96,11 +96,7 @@ test('iron tier verifier builds deterministic setup admin plan', () => {
   const labels = buildSetupAdminPlan(opts).map((entry) => entry.label);
 
   assert.deepEqual(labels, [
-    'forceload-teleport-chunk',
-    'support-teleport-floor',
-    'clear-teleport-column',
     'teleport-player',
-    'release-teleport-chunk',
     'clear-all',
     'give-stone_pickaxe',
     'give-coal',
@@ -116,12 +112,8 @@ test('iron tier verifier appends starter wood fixture setup after inventory setu
   ]);
   const labels = buildSetupAdminPlan(opts).map((entry) => entry.label);
 
-  assert.deepEqual(labels.slice(0, 6), [
-    'forceload-teleport-chunk',
-    'support-teleport-floor',
-    'clear-teleport-column',
+  assert.deepEqual(labels.slice(0, 2), [
     'teleport-player',
-    'release-teleport-chunk',
     'clear-all',
   ]);
   assert.equal(labels.filter((label) => label.startsWith('starter-fixture-pad-')).length, 363);
@@ -200,6 +192,15 @@ test('iron tier verifier evaluates pass criteria from synthetic advisor report',
   const markdown = renderAdvisorLivePlanMarkdown(report);
   assert.match(markdown, /- status: iron_tier_verified/);
   assert.match(markdown, /- outcome: success/);
+
+  // A successful inventory snapshot cannot rescue an unverified start.
+  const opts = { setupTeleport: { x: 1, y: 64, z: 1 } };
+  assert.equal(evaluatePassCriteria(report, opts).ok, false);
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'setup_failed');
+  assert.deepEqual(report.ironTierVerifier.failures, ['verifiedStart']);
+  report.diagnostics = { setup: { completed: true, startCheck: { ok: true } } };
+  assert.equal(evaluatePassCriteria(report, opts).ok, true);
 });
 
 test('iron tier verifier reports failed assertions without false-green', () => {

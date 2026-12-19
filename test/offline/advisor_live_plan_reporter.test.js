@@ -183,6 +183,26 @@ test('advisor live-plan config injects startup delay when setup is requested', (
 
   assert.equal(result.ok, true);
   assert.equal(result.command.env.MCBOT_STARTUP_DELAY_MS, '5000');
+  assert.equal(result.command.env.MCBOT_VERIFY_START, '1');
+});
+
+test('teleport verification uses commanded feet coordinates and rejects a missing start observation', () => {
+  const options = parseAdvisorLivePlanArgs(['--setup-teleport', '-2', '71', '0.75']);
+  const report = createAdvisorLivePlanReport({ options, account: REGIME_A_ACCOUNT });
+  const expected = { x: -1.5, y: 71, z: 0.75 };
+  assert.deepEqual(report.diagnostics.setup.startCheck.expected, expected);
+  updateAdvisorLivePlanReportFromRecord(report, { evt: 'snapshot', position: { x: 350, y: 64, z: 20 } });
+  finalizeAdvisorLivePlanReport(report);
+  assert.equal(report.status, 'setup_failed');
+  assert.equal(report.outcome, 'invalid');
+  assert.equal(report.attemptsMade, 0);
+  const check = { ok: true, expected, position: expected, exits: 2, consecutive: 3 };
+  updateAdvisorLivePlanReportFromRecord(report, { evt: 'main.test-start', check });
+  assert.deepEqual(report.diagnostics.setup.startCheck, check);
+  assert.deepEqual(report.diagnostics.latestPosition, expected);
+  assert.equal(report.diagnostics.setup.completed, true);
+  assert.equal(report.attemptsMade, 1);
+  assert.equal(finalizeAdvisorLivePlanReport(report).status, 'live_plan_failed');
 });
 
 test('advisor live-plan startup clears use vanilla minecraft namespace', () => {
@@ -300,11 +320,7 @@ test('advisor live-plan quiet baseline setup forces peaceful day cleanup before 
     'minecraft:difficulty peaceful',
     'minecraft:time set day',
     'minecraft:kill @e[type=!player]',
-    'minecraft:forceload add 201 476',
-    'minecraft:setblock 201 66 476 minecraft:grass_block replace',
-    'minecraft:fill 201 67 476 201 68 476 minecraft:air replace',
     'minecraft:tp MCBot 201 67 476',
-    'minecraft:forceload remove 201 476',
     'minecraft:clear MCBot',
     'minecraft:clear MCBot minecraft:oak_log',
     'minecraft:effect give MCBot minecraft:instant_health 1 10 true',

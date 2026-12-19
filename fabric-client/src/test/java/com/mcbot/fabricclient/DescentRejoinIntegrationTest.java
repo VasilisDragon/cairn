@@ -1,6 +1,7 @@
 package com.mcbot.fabricclient;
 
 import static org.junit.jupiter.api.Assertions.*;
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;

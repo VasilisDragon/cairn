@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 
 /** Pure controller for exactly three verified jump/place cycles of a frozen golem pillar. */

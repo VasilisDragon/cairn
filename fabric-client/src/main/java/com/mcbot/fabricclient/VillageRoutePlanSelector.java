@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
+
 /**
  * Selects one bounded village route while preserving the code-owned final stance mode.
  *

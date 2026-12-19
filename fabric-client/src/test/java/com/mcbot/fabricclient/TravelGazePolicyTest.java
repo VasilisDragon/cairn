@@ -3,6 +3,7 @@ package com.mcbot.fabricclient;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import org.junit.jupiter.api.Test;
 
 class TravelGazePolicyTest {

@@ -3,14 +3,15 @@ package com.mcbot.fabricclient;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 
 final class OpportunityAccessibilityProofTest {
     @Test
     void openNearbyBlockAndEntityReceiveAccessProof() {
-        VoxelAStarTest.TestVoxelWorld world =
-            new VoxelAStarTest.TestVoxelWorld(-4, 8, 62, 68, -4, 4);
+        TestVoxelWorld world =
+            new TestVoxelWorld(-4, 8, 62, 68, -4, 4);
         world.floor(-4, 8, -4, 4, 63);
         OpportunityAccessibilityProof proof = OpportunityAccessibilityProof.compute(
             world, new VoxelCell(0, 64, 0));
@@ -22,8 +23,8 @@ final class OpportunityAccessibilityProofTest {
 
     @Test
     void sealedBedrockLikeResourceIsNotClaimedAccessible() {
-        VoxelAStarTest.TestVoxelWorld world =
-            new VoxelAStarTest.TestVoxelWorld(-4, 8, 62, 68, -4, 4);
+        TestVoxelWorld world =
+            new TestVoxelWorld(-4, 8, 62, 68, -4, 4);
         world.floor(-4, 8, -4, 4, 63);
         BlockPos target = new BlockPos(4, 64, 0);
         for (int y = 64; y <= 66; y++) {
@@ -46,8 +47,8 @@ final class OpportunityAccessibilityProofTest {
 
     @Test
     void unsafeOrOutOfEnvelopeObservationsFailClosed() {
-        VoxelAStarTest.TestVoxelWorld world =
-            new VoxelAStarTest.TestVoxelWorld(-20, 40, 60, 70, -20, 20);
+        TestVoxelWorld world =
+            new TestVoxelWorld(-20, 40, 60, 70, -20, 20);
         world.floor(-20, 40, -20, 20, 63);
         world.hazard(1, 63, 0);
         OpportunityAccessibilityProof proof = OpportunityAccessibilityProof.compute(

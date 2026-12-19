@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class WorkstationPlacementSitePlannerTest {
     @Test
     void selectsInitiallyLateralLShapedRouteToReachableSite() {
-        var world = new VoxelAStarTest.TestVoxelWorld(0, 7, 63, 68, 0, 1);
+        var world = new TestVoxelWorld(0, 7, 63, 68, 0, 1);
         world.support(0, 63, 0);
         world.support(0, 63, 1);
         world.support(1, 63, 1);
@@ -39,7 +40,7 @@ class WorkstationPlacementSitePlannerTest {
 
     @Test
     void traversesStepUpAndThreeBlockDescent() {
-        var world = new VoxelAStarTest.TestVoxelWorld(0, 8, 60, 70, 0, 0);
+        var world = new TestVoxelWorld(0, 8, 60, 70, 0, 0);
         world.support(0, 63, 0);
         world.support(1, 64, 0);
         world.support(2, 64, 0);
@@ -143,7 +144,7 @@ class WorkstationPlacementSitePlannerTest {
 
     @Test
     void rejectsExcessiveDropUnstableSupportAndBoxedEgress() {
-        var deep = new VoxelAStarTest.TestVoxelWorld(0, 7, 57, 68, 0, 0);
+        var deep = new TestVoxelWorld(0, 7, 57, 68, 0, 0);
         deep.support(0, 63, 0);
         deep.support(3, 58, 0);
         deep.support(7, 58, 0);
@@ -151,7 +152,7 @@ class WorkstationPlacementSitePlannerTest {
             deep, new VoxelCell(0, 64, 0), List.of(site(7, 58, 0)),
             WorkstationPlacementSitePlanner.Mode.TABLE, 4.8D, Set.of()).found());
 
-        var unstable = new VoxelAStarTest.TestVoxelWorld(0, 7, 63, 68, 0, 0);
+        var unstable = new TestVoxelWorld(0, 7, 63, 68, 0, 0);
         unstable.support(0, 63, 0);
         unstable.support(7, 63, 0);
         assertFalse(WorkstationPlacementSitePlanner.plan(
@@ -161,7 +162,7 @@ class WorkstationPlacementSitePlannerTest {
 
     @Test
     void classifiesUnstandableStartAndDeterministicExpansionBudget() {
-        var unstandable = new VoxelAStarTest.TestVoxelWorld(0, 2, 63, 68, 0, 0);
+        var unstandable = new TestVoxelWorld(0, 2, 63, 68, 0, 0);
         WorkstationPlacementSitePlanner.Result blocked = WorkstationPlacementSitePlanner.plan(
             unstandable, new VoxelCell(0, 64, 0), List.of(),
             WorkstationPlacementSitePlanner.Mode.TABLE, 4.8D, Set.of());
@@ -209,14 +210,14 @@ class WorkstationPlacementSitePlannerTest {
         );
     }
 
-    private static VoxelAStarTest.TestVoxelWorld levelWorld(
+    private static TestVoxelWorld levelWorld(
         int minX,
         int maxX,
         int minZ,
         int maxZ,
         int feetY
     ) {
-        var world = new VoxelAStarTest.TestVoxelWorld(minX, maxX, feetY - 1, feetY + 4, minZ, maxZ);
+        var world = new TestVoxelWorld(minX, maxX, feetY - 1, feetY + 4, minZ, maxZ);
         world.floor(minX, maxX, minZ, maxZ, feetY - 1);
         return world;
     }

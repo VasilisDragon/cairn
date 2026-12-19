@@ -33,7 +33,7 @@ class ExploreFrontierLivenessIntegrationSourceTest {
         assertTrue(source.contains("Observation.verifiedBreak("));
         assertTrue(source.contains("boolean verifiedCleared = client.world.getBlockState(obstacle).isAir()"));
         assertTrue(source.contains("if (!frontierRoute) {\n                            nav3dRealProgressMs = nowMs"));
-        assertTrue(source.contains("player.isOnGround()\n                && ExploreFrontierPlanner.reached"));
+        assertTrue(source.contains("player.isOnGround()\n                && ExploreFrontierPolicy.reached"));
         assertTrue(source.contains("observation,\n                false"));
         assertTrue(source.contains("exploreFrontierEdgeGuardLookahead(client, player, intent)"));
         assertTrue(source.contains("exploreFrontierLivenessController.activeWaypoint()"));

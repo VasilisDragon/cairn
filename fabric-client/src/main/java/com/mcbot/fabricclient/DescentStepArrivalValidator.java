@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.Set;
 

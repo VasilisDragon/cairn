@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.ExploreFrontierPlanner;
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;

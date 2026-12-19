@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;

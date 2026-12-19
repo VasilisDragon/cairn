@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelAStar;
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;

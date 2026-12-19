@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
+
 /** Pure compare-and-validate policy for a remote tool-restock round trip. */
 final class IronToolReserveRestockIdentityPolicy {
     private IronToolReserveRestockIdentityPolicy() {

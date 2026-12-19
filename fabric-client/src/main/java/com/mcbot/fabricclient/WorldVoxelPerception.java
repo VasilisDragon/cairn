@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.block.BlockState;

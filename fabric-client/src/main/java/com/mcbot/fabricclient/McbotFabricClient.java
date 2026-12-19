@@ -1,5 +1,14 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.AgentBuildCapability;
+import io.github.vasilisdragon.voxel.CollectTarget3DPlanner;
+import io.github.vasilisdragon.voxel.ConstructiveCollectPlanner;
+import io.github.vasilisdragon.voxel.ConstructiveVoxelAStar;
+import io.github.vasilisdragon.voxel.ExploreFrontierPlanner;
+import io.github.vasilisdragon.voxel.Nav3DRouteDiagnostic;
+import io.github.vasilisdragon.voxel.VoxelAStar;
+import io.github.vasilisdragon.voxel.VoxelCell;
+import io.github.vasilisdragon.voxel.VoxelPerception;
 import com.google.gson.Gson;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -34360,7 +34369,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         );
         exploreFrontierLastExpandedNodes = result.expandedNodes();
         ExploreFrontierPlanner.Plan alternate = result.found()
-            ? ExploreFrontierPlanner.stageBeforeProgressingDescent(result.plan(), hopTarget.x, hopTarget.z)
+            ? ExploreFrontierPolicy.stageBeforeProgressingDescent(result.plan(), hopTarget.x, hopTarget.z)
             : null;
         String failureReason = result.found() && alternate == null
             ? "replan_descent_staging_rejected"
@@ -34609,7 +34618,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             nav3dLastDigActiveMs = 0L;
         }
         if (exploreFrontierPlan != null
-            && ExploreFrontierPlanner.commandChanged(exploreFrontierCommandId, commandId)) {
+            && ExploreFrontierPolicy.commandChanged(exploreFrontierCommandId, commandId)) {
             nav3dCollectRoute = List.of();
             nav3dCollectRouteDrop = null;
             nav3dDriveGazeCursor.resetAll();
@@ -34665,7 +34674,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 return liveness;
             }
             if (player.isOnGround()
-                && ExploreFrontierPlanner.reached(actualFeet, exploreFrontierPlan.frontier())
+                && ExploreFrontierPolicy.reached(actualFeet, exploreFrontierPlan.frontier())
                 && exploreFrontierLivenessController.waypointIndex()
                     >= exploreFrontierLivenessController.route().size()) {
                 String reachKey = commandId + ":" + exploreFrontierPlan.frontier();
@@ -34717,7 +34726,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 && nav3dCollectRouteDrop != null
                 && drop.squaredDistanceTo(nav3dCollectRouteDrop) <= 2.25D
                 && nav3dBotNearRoute(player, route);
-            boolean stale = ExploreFrontierPlanner.routeStale(nav3dCollectRouteComputedMs, nowMs);
+            boolean stale = ExploreFrontierPolicy.routeStale(nav3dCollectRouteComputedMs, nowMs);
             if ((!nearOldRoute || stale) && !activeFrontierRoute) {
                 int feetY = (int) Math.floor(player.getY());
                 VoxelCell start = effective.reason() != null && effective.reason().startsWith("exploration:")
@@ -34818,22 +34827,22 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     if (safeDrop != null) {
                         return safeDrop;
                     }
-                    if (ExploreFrontierPlanner.reasonAllowed(effective.reason()) && !player.isOnGround()) {
+                    if (ExploreFrontierPolicy.reasonAllowed(effective.reason()) && !player.isOnGround()) {
                         return new ControlDecision(
                             stopFrom(effective, "exploration_frontier_wait_grounded"),
                             InputState.stop()
                         );
                     }
                     boolean frontierSelected = false;
-                    String attemptKey = ExploreFrontierPlanner.attemptKey(commandId, start);
+                    String attemptKey = ExploreFrontierPolicy.attemptKey(commandId, start);
                     boolean alreadyAttempted = exploreFrontierAttempts.contains(attemptKey);
-                    if (ExploreFrontierPlanner.shouldAttempt(
+                    if (ExploreFrontierPolicy.shouldAttempt(
                         effective.reason(), false, false, alreadyAttempted)) {
                         if (exploreFrontierAttempts.add(attemptKey)) {
                             ExploreFrontierPlanner.Result frontier = ExploreFrontierPlanner.plan(
                                 perception, start, drop.x, drop.z);
                             if (frontier.found()) {
-                                ExploreFrontierPlanner.Plan frontierPlan = ExploreFrontierPlanner.stageBeforeProgressingDescent(
+                                ExploreFrontierPlanner.Plan frontierPlan = ExploreFrontierPolicy.stageBeforeProgressingDescent(
                                     frontier.plan(), drop.x, drop.z);
                                 if (frontierPlan != null) {
                                     route = installNav3dCollectRoute(
@@ -34968,15 +34977,15 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             }
             VoxelCell target = gazeWaypoints.drive().cell();
             boolean pickupCell = target.equals(route.getLast());
-            Vec3d aim = ExploreFrontierPlanner.aimAtFrontier(frontierRoute, pickupCell)
+            Vec3d aim = ExploreFrontierPolicy.aimAtFrontier(frontierRoute, pickupCell)
                 ? new Vec3d(target.x() + 0.5D, target.y(), target.z() + 0.5D)
                 : pickupCell
                     ? drop
                     : new Vec3d(target.x() + 0.5D, target.y(), target.z() + 0.5D);
             LookAngles look = lookAnglesToPoint(player, aim);
-            boolean nextWaypointBelow = ExploreFrontierPlanner.descendingStep(playerFeet, target);
+            boolean nextWaypointBelow = ExploreFrontierPolicy.descendingStep(playerFeet, target);
             boolean originalTargetBelow = drop.y < player.getY() - 0.5D;
-            String driveReason = reasonPrefix + ExploreFrontierPlanner.driveSuffix(
+            String driveReason = reasonPrefix + ExploreFrontierPolicy.driveSuffix(
                 frontierRoute,
                 nextWaypointBelow,
                 originalTargetBelow
@@ -34985,7 +34994,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             boolean gazePickupCell = gazeWaypoint.cell().equals(route.getLast());
             boolean gazeWaypointBelow = gazeWaypoint.cell().y() < playerFeet.y();
             Vec3d gazeAim = gazeWaypointBelow
-                || ExploreFrontierPlanner.aimAtFrontier(frontierRoute, gazePickupCell)
+                || ExploreFrontierPolicy.aimAtFrontier(frontierRoute, gazePickupCell)
                 ? new Vec3d(
                     gazeWaypoint.cell().x() + 0.5D,
                     gazeWaypoint.cell().y(),
@@ -35274,7 +35283,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             if (gazeWaypoints.legacy() != null) {
                 IndexedNav3DWaypoint legacyWaypoint = gazeWaypoints.legacy();
                 boolean legacyPickupCell = legacyWaypoint.cell().equals(route.getLast());
-                Vec3d legacyAim = ExploreFrontierPlanner.aimAtFrontier(
+                Vec3d legacyAim = ExploreFrontierPolicy.aimAtFrontier(
                     frontierRoute,
                     legacyPickupCell
                 )

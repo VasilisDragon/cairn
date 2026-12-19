@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.util.math.BlockPos;
@@ -13,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class GatherTreeBreakStancePlannerTest {
     @Test
     void reachesBreakStanceThroughLShapedInitiallyLateralRoute() {
-        var world = new VoxelAStarTest.TestVoxelWorld(-1, 5, 63, 67, 0, 2);
+        var world = new TestVoxelWorld(-1, 5, 63, 67, 0, 2);
         world.support(0, 63, 0);
         world.support(0, 63, 1);
         world.support(1, 63, 1);
@@ -36,7 +37,7 @@ class GatherTreeBreakStancePlannerTest {
 
     @Test
     void supportsStepUpAndThreeBlockDescent() {
-        var world = new VoxelAStarTest.TestVoxelWorld(0, 4, 60, 69, 0, 0);
+        var world = new TestVoxelWorld(0, 4, 60, 69, 0, 0);
         world.support(0, 63, 0);
         world.support(1, 64, 0);
         world.support(2, 64, 0);
@@ -77,7 +78,7 @@ class GatherTreeBreakStancePlannerTest {
             boundaryWorld, new VoxelCell(0, 64, 0), target, 4.8D, Set.of()).plan();
         assertEquals(new VoxelCell(5, 64, 0), ranked.stance());
 
-        var coordinateWorld = new VoxelAStarTest.TestVoxelWorld(0, 2, 63, 67, -1, 1);
+        var coordinateWorld = new TestVoxelWorld(0, 2, 63, 67, -1, 1);
         coordinateWorld.support(0, 63, 0);
         coordinateWorld.support(0, 63, -1);
         coordinateWorld.support(0, 63, 1);
@@ -132,7 +133,7 @@ class GatherTreeBreakStancePlannerTest {
 
     @Test
     void rejectsUnsafeGeometryTargetCellAndOutOfReachArea() {
-        var deep = new VoxelAStarTest.TestVoxelWorld(0, 2, 57, 67, 0, 0);
+        var deep = new TestVoxelWorld(0, 2, 57, 67, 0, 0);
         deep.support(0, 63, 0);
         deep.support(1, 58, 0);
         assertFalse(plan(deep, new BlockPos(2, 59, 0)).found());
@@ -143,7 +144,7 @@ class GatherTreeBreakStancePlannerTest {
             hazard, new VoxelCell(0, 64, 0), new BlockPos(3, 64, 0), 4.8D,
             Set.of(new VoxelCell(0, 64, 0), new VoxelCell(2, 64, 0), new VoxelCell(3, 64, 0))).found());
 
-        var unstable = new VoxelAStarTest.TestVoxelWorld(0, 3, 63, 67, 0, 0);
+        var unstable = new TestVoxelWorld(0, 3, 63, 67, 0, 0);
         unstable.support(0, 63, 0);
         unstable.support(2, 63, 0);
         assertFalse(plan(unstable, new BlockPos(3, 64, 0)).found());
@@ -155,7 +156,7 @@ class GatherTreeBreakStancePlannerTest {
             blockedBody, new VoxelCell(0, 64, 0), new BlockPos(2, 64, 0), 4.8D,
             Set.of(new VoxelCell(0, 64, 0), new VoxelCell(2, 64, 0))).found());
 
-        var boxed = new VoxelAStarTest.TestVoxelWorld(0, 2, 63, 67, 0, 0);
+        var boxed = new TestVoxelWorld(0, 2, 63, 67, 0, 0);
         boxed.support(0, 63, 0);
         assertFalse(plan(boxed, new BlockPos(10, 64, 0)).found());
 
@@ -167,7 +168,7 @@ class GatherTreeBreakStancePlannerTest {
 
     @Test
     void unstandableStartAndExpansionBudgetAreClassifiedAndDeterministic() {
-        var unstandable = new VoxelAStarTest.TestVoxelWorld(0, 2, 63, 67, 0, 0);
+        var unstandable = new TestVoxelWorld(0, 2, 63, 67, 0, 0);
         GatherTreeBreakStancePlanner.Result blocked = GatherTreeBreakStancePlanner.plan(
             unstandable, new VoxelCell(0, 64, 0), new BlockPos(2, 64, 0), 4.8D, Set.of());
         assertNull(blocked.plan());
@@ -188,21 +189,21 @@ class GatherTreeBreakStancePlannerTest {
     }
 
     private static GatherTreeBreakStancePlanner.Result plan(
-        VoxelAStarTest.TestVoxelWorld world,
+        TestVoxelWorld world,
         BlockPos target
     ) {
         return GatherTreeBreakStancePlanner.plan(
             world, new VoxelCell(0, 64, 0), target, 0.5D, Set.of(new VoxelCell(0, 64, 0)));
     }
 
-    private static VoxelAStarTest.TestVoxelWorld levelWorld(
+    private static TestVoxelWorld levelWorld(
         int minX,
         int maxX,
         int minZ,
         int maxZ,
         int feetY
     ) {
-        var world = new VoxelAStarTest.TestVoxelWorld(minX, maxX, feetY - 1, feetY + 3, minZ, maxZ);
+        var world = new TestVoxelWorld(minX, maxX, feetY - 1, feetY + 3, minZ, maxZ);
         world.floor(minX, maxX, minZ, maxZ, feetY - 1);
         return world;
     }

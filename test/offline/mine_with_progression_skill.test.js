@@ -304,9 +304,9 @@ test('mine_with_progression bootstraps from empty inventory through portable wor
   assert.equal(result.ok, true);
   assert.deepEqual(harness.records.map((entry) => callKey(entry)), [
     'collect:oak_log:2',
-    'collect:oak_log:2',
+    'collect:oak_log:1',
     'goto:0,64,0:0.75',
-    'craft:oak_planks:4',
+    'craft:oak_planks:3',
     'craft:crafting_table:1',
     'place_workstation:crafting_table:place',
     'craft:stick:1',
@@ -405,7 +405,7 @@ test('mine_with_progression tries each shallow direction once and stops immediat
 });
 
 test('mine_with_progression keeps explicit bootstrap wood overrides near the start elevation', async () => {
-  const harness = makeHarness({});
+  const harness = makeHarness({ stone_pickaxe: 1 });
 
   const result = await runMineWithProgression(harness.bot, {
     ores: ['iron_ore'],
@@ -419,6 +419,20 @@ test('mine_with_progression keeps explicit bootstrap wood overrides near the sta
   assert.ok(woodCollects.length > 0);
   assert.equal(woodCollects.every((entry) => entry.params.finishTree === false), true);
   assert.equal(woodCollects.every((entry) => entry.params.maxTargetY === 66), true);
+  assert.equal(harness.records.find(entry => entry.skill === 'craft').params.item, 'jungle_planks');
+  assert.equal(harness.records.find(entry => entry.skill === 'smelt').params.fuel, 'jungle_planks');
+  assert.equal(harness.records.some(entry => entry.params.ores?.includes('coal_ore')), false);
+});
+
+test('mine_with_progression stops before gathering when the requested fuel is unavailable', async () => {
+  const harness = makeHarness({ stone_pickaxe: 1, coal: 1 });
+  const result = await runMineWithProgression(harness.bot, {
+    ores: ['diamond_ore'], count: 1, smeltFuel: 'charcoal',
+  }, ctx({ skillRunners: harness.skillRunners }));
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /fuel.*charcoal/);
+  assert.deepEqual(harness.records, []);
 });
 
 test('mine_with_progression resumes the current prep step without rerunning completed steps', async () => {
@@ -431,6 +445,7 @@ test('mine_with_progression resumes the current prep step without rerunning comp
   const first = await runMineWithProgression(harness.bot, {
     ores: ['diamond_ore'],
     count: 1,
+    smeltFuel: 'coal',
   }, ctx({ callState, skillRunners: harness.skillRunners }));
 
   assert.equal(first.preempted, true);
@@ -443,6 +458,7 @@ test('mine_with_progression resumes the current prep step without rerunning comp
   const second = await runMineWithProgression(harness.bot, {
     ores: ['diamond_ore'],
     count: 1,
+    smeltFuel: 'coal',
   }, ctx({ callState, skillRunners: harness.skillRunners }));
 
   assert.equal(second.ok, true);

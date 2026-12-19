@@ -136,11 +136,14 @@ function initializeMission(bot, params, normalized, ctx) {
     oreTargets: missionTargets.ores,
     inventory: inventory.inventory,
     registry: bot.registry,
+    woodBlock: params.woodBlock,
+    smeltFuel: params.smeltFuel,
     optionalCrafts: params.optionalCrafts === undefined ? DEFAULT_OPTIONAL_CRAFTS : [],
     requiredCrafts: params.optionalCrafts === undefined ? [] : craftSplit.preMiningCrafts,
     craftingTableAccess: hasNearbyWorkstation(bot, ctx, 'crafting_table'),
     furnaceAccess: Boolean(params.furnace) || hasNearbyWorkstation(bot, ctx, 'furnace', params.furnaceMaxDistance),
   });
+  if (!progression.ok) return { ok: false, reason: progression.reason };
   if (params.requireSelfContainedFieldKit === true && progression.fieldKit?.execution?.selfContainedInFieldReady !== true) {
     return {
       ok: false,
@@ -404,7 +407,7 @@ function compilePreparationStep(step, params, mission = {}) {
   }
 
   if (step.action === 'smelt') {
-    const fuel = params.smeltFuel ?? plannedSmeltFuel(step);
+    const fuel = plannedSmeltFuel(step);
     return {
       ok: true,
       calls: [{

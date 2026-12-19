@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -60,7 +61,7 @@ final class SurvivalController {
     private long wadeStartedAtMs = 0L;
     private long lastFallingLogMs = 0L;
     private BlockPos waterEscapeTarget = null;
-    private GatherWoodLocalEgressPlanner.Plan waterEscapePlan = null;
+    private LocalEgressPlanner.Plan waterEscapePlan = null;
     private int waterEscapeComputations = 0;
     private long waterEscapeNextScanAtMs = 0L;
     private double waterEscapeBestDistSq = Double.MAX_VALUE;
@@ -494,7 +495,7 @@ final class SurvivalController {
         if (waterEscapeTarget == null
             && nowMs >= waterEscapeNextScanAtMs
             && GatherWoodLocalEgressTraversal.canCompute(waterEscapeComputations)) {
-            GatherWoodLocalEgressPlanner.Result result = planConnectedWaterExit(client, player);
+            LocalEgressPlanner.Result result = planConnectedWaterExit(client, player);
             waterEscapeComputations += 1;
             if (result.found()) {
                 waterEscapePlan = result.plan();
@@ -527,20 +528,20 @@ final class SurvivalController {
         }
     }
 
-    private GatherWoodLocalEgressPlanner.Result planConnectedWaterExit(
+    private LocalEgressPlanner.Result planConnectedWaterExit(
         MinecraftClient client,
         ClientPlayerEntity player
     ) {
         if (client == null || client.world == null || player == null) {
-            return new GatherWoodLocalEgressPlanner.Result(null, null, 0, "invalid_request");
+            return new LocalEgressPlanner.Result(null, null, 0, "invalid_request");
         }
         VoxelCell raw = new VoxelCell(
             (int) Math.floor(player.getX()),
             (int) Math.floor(player.getY()),
             (int) Math.floor(player.getZ())
         );
-        int horizontal = GatherWoodLocalEgressPlanner.WATER_HORIZONTAL_RADIUS + 1;
-        int vertical = GatherWoodLocalEgressPlanner.WATER_VERTICAL_RADIUS + 2;
+        int horizontal = LocalEgressPlanner.WATER_HORIZONTAL_RADIUS + 1;
+        int vertical = LocalEgressPlanner.WATER_VERTICAL_RADIUS + 2;
         WorldVoxelPerception perception = new WorldVoxelPerception(
             client.world,
             raw.x() - horizontal,
@@ -554,7 +555,7 @@ final class SurvivalController {
         for (BlockPos avoided : waterEscapeAvoid.keySet()) {
             excluded.add(new VoxelCell(avoided.getX(), avoided.getY(), avoided.getZ()));
         }
-        return GatherWoodLocalEgressPlanner.plan(
+        return LocalEgressPlanner.plan(
             perception,
             raw,
             player.getY(),

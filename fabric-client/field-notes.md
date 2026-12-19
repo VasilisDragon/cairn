@@ -49,7 +49,7 @@ of stone for the blocked case. The outer bank is outside the local search.
 | Reachable, corrected | Switched to shore recovery at 257 air, selected one `connected_dry_shore_bounded` route at 512 cells and exited about two seconds later. |
 | Blocked, corrected | Both searches in the first episode hit the cap. No target, no horizontal escape and a 30-second timeout. The final sample was dry **and airborne**. |
 
-The [search](src/main/java/com/mcbot/fabricclient/GatherWoodLocalEgressPlanner.java)
+The [search](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/src/main/java/io/github/vasilisdragon/voxel/LocalEgressPlanner.java)
 keeps the best safe shore it has already found at the cap. An empty candidate
 set still fails. The [controller](src/main/java/com/mcbot/fabricclient/SurvivalController.java)
 requires 800 ms continuously dry and grounded before declaring completion.

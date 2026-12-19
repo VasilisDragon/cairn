@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import io.github.vasilisdragon.voxel.VoxelPerception;
@@ -32,7 +33,7 @@ final class MiningWorkspaceRouteSuffixPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> activeRoute,
         int invalidWaypointIndex
     ) {
@@ -40,7 +41,7 @@ final class MiningWorkspaceRouteSuffixPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> activeRoute,
         int invalidWaypointIndex,
         int maxExpandedCells
@@ -166,7 +167,7 @@ final class MiningWorkspaceRouteSuffixPlanner {
     }
 
     private static Map<VoxelCell, Candidate> candidates(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> route,
         int invalidWaypointIndex,
         VoxelCell source
@@ -194,7 +195,7 @@ final class MiningWorkspaceRouteSuffixPlanner {
     }
 
     private static boolean safeCell(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell
     ) {
         if (!queryable(perception, cell)
@@ -220,7 +221,7 @@ final class MiningWorkspaceRouteSuffixPlanner {
     }
 
     private static boolean queryable(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell
     ) {
         return perception.inBounds(cell.x(), cell.y() - 1, cell.z())

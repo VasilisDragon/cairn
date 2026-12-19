@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
@@ -283,7 +284,7 @@ class SurfaceReturnTrailGapPlannerTest {
         assertEquals(reason, result.failureReason());
     }
 
-    static final class TestWorld implements GatherWoodLocalEgressPerception {
+    static final class TestWorld implements LocalEgressPerception {
         private final int minX;
         private final int maxX;
         private final int minY;

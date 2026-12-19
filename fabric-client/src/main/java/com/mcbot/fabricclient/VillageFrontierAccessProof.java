@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -117,7 +118,7 @@ final class VillageFrontierAccessProof {
     }
 
     static Result prove(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell observer,
         VoxelCell frozenMarker
     ) {

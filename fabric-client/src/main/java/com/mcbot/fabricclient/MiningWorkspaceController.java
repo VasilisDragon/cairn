@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -972,7 +973,7 @@ final class MiningWorkspaceController {
      */
     static boolean appendVerifiedTraversal(
         List<BlockPos> traversed,
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell current,
         boolean groundedAndDry
     ) {

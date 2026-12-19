@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -120,7 +121,7 @@ final class SurfaceReturnTrailStore {
         String commandId,
         VoxelCell requestedAnchor,
         boolean grounded,
-        GatherWoodLocalEgressPerception perception
+        LocalEgressPerception perception
     ) {
         if (anchor != null) {
             return StartResult.ALREADY_ACTIVE;
@@ -164,7 +165,7 @@ final class SurfaceReturnTrailStore {
     }
 
     AppendResult appendObserved(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell feet,
         boolean grounded
     ) {
@@ -222,7 +223,7 @@ final class SurfaceReturnTrailStore {
     }
 
     SegmentResult appendCompletedSegment(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> segment
     ) {
         if (anchor == null) {
@@ -314,7 +315,7 @@ final class SurfaceReturnTrailStore {
      * staircase cells that were already proven reversible.
      */
     SegmentResult appendFailedSegmentPrefix(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> segment
     ) {
         if (anchor == null) {
@@ -355,7 +356,7 @@ final class SurfaceReturnTrailStore {
     }
 
     GapReconcileResult reconcileGap(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell current,
         boolean grounded
     ) {
@@ -450,7 +451,7 @@ final class SurfaceReturnTrailStore {
         long expectedSessionRevision,
         long expectedTrailRevision,
         VoxelCell expectedFrontier,
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> connector
     ) {
         if (anchor == null || sessionRevision != expectedSessionRevision) {
@@ -702,7 +703,7 @@ final class SurfaceReturnTrailStore {
         long expectedSessionRevision,
         VoxelCell feet,
         boolean grounded,
-        GatherWoodLocalEgressPerception perception
+        LocalEgressPerception perception
     ) {
         if (anchor == null) {
             return FinishResult.NO_SESSION;

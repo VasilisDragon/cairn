@@ -33,8 +33,10 @@ or external command schema.
 ## Public source manifest
 
 Source commits: furnace `76f115d7`, shore `66bdd6c4`, and descent `f877fa79`.
-The exact runtime/test allowlist below is relative to `fabric-client/src/`;
-all files use the `com/mcbot/fabricclient/` package.
+The table lists the original files under `fabric-client/src/` in the
+`com/mcbot/fabricclient/` package. The [shore planner](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/src/main/java/io/github/vasilisdragon/voxel/LocalEgressPlanner.java)
+and [planner tests](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/src/test/java/io/github/vasilisdragon/voxel/LocalEgressPlannerTest.java)
+now live in voxel-pathfinding. The client retains the traversal tests.
 
 | Production (`main/java/`) | Portable tests (`test/java/`) |
 |---|---|

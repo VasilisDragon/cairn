@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -552,7 +553,7 @@ class GatherTreeReachableSeedPlannerTest {
         return world;
     }
 
-    private static final class TestWorld implements GatherWoodLocalEgressPerception {
+    private static final class TestWorld implements LocalEgressPerception {
         private final int minX;
         private final int maxX;
         private final int minY;

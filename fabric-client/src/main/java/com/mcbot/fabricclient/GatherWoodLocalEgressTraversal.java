@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 
@@ -67,21 +68,21 @@ final class GatherWoodLocalEgressTraversal {
         return !targetAvailable && !startStandable;
     }
 
-    static long timeoutMs(GatherWoodLocalEgressPlanner.Mode mode) {
-        if (mode == GatherWoodLocalEgressPlanner.Mode.SETTLE) {
+    static long timeoutMs(LocalEgressPlanner.Mode mode) {
+        if (mode == LocalEgressPlanner.Mode.SETTLE) {
             return SETTLE_TIMEOUT_MS;
         }
-        return mode == GatherWoodLocalEgressPlanner.Mode.SWIM ? SWIM_TIMEOUT_MS : DRY_TIMEOUT_MS;
+        return mode == LocalEgressPlanner.Mode.SWIM ? SWIM_TIMEOUT_MS : DRY_TIMEOUT_MS;
     }
 
-    static boolean timedOut(GatherWoodLocalEgressPlanner.Mode mode, long selectedAtMs, long nowMs) {
+    static boolean timedOut(LocalEgressPlanner.Mode mode, long selectedAtMs, long nowMs) {
         return mode != null
             && selectedAtMs >= 0L
             && nowMs - selectedAtMs >= timeoutMs(mode);
     }
 
     static boolean reached(
-        GatherWoodLocalEgressPlanner.Mode mode,
+        LocalEgressPlanner.Mode mode,
         VoxelCell feet,
         double playerY,
         boolean grounded,
@@ -91,11 +92,11 @@ final class GatherWoodLocalEgressTraversal {
         if (mode == null || feet == null || anchor == null) {
             return false;
         }
-        if (mode == GatherWoodLocalEgressPlanner.Mode.SETTLE) {
+        if (mode == LocalEgressPlanner.Mode.SETTLE) {
             return grounded && !touchingWater;
         }
         boolean horizontal = feet.x() == anchor.x() && feet.z() == anchor.z();
-        if (mode == GatherWoodLocalEgressPlanner.Mode.NORMALIZED) {
+        if (mode == LocalEgressPlanner.Mode.NORMALIZED) {
             return grounded && horizontal && Math.abs(playerY - anchor.y()) <= 0.25D;
         }
         return grounded && !touchingWater && horizontal && Math.abs(feet.y() - anchor.y()) <= 1;
@@ -132,7 +133,7 @@ final class GatherWoodLocalEgressTraversal {
     }
 
     static Drive drive(
-        GatherWoodLocalEgressPlanner.Mode mode,
+        LocalEgressPlanner.Mode mode,
         boolean facing,
         boolean touchingWater,
         boolean grounded,
@@ -143,7 +144,7 @@ final class GatherWoodLocalEgressTraversal {
         if (!facing || feet == null || waypoint == null) {
             return new Drive(false, false, descent);
         }
-        boolean swim = mode == GatherWoodLocalEgressPlanner.Mode.SWIM;
+        boolean swim = mode == LocalEgressPlanner.Mode.SWIM;
         boolean jump = swim ? touchingWater : grounded && waypoint.y() > feet.y();
         return new Drive(true, jump, descent);
     }

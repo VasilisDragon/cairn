@@ -191,10 +191,11 @@ on the integrated-server thread before each command executes.
 
 ## Try the planners offline
 
-The Fabric client uses [voxel-pathfinding 0.2.0](https://github.com/VasilisDragon/voxel-pathfinding/releases/tag/v0.2.0).
+The Fabric client uses [voxel-pathfinding 0.3.0](https://github.com/VasilisDragon/voxel-pathfinding/releases/tag/v0.3.0).
 Gradle downloads the pinned JAR, checks its SHA-256 and bundles it in the mod.
-The [Java 21 example](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.2.0/examples/FindPath.java)
-shows how to check a single step and route around a low ceiling.
+The Java 21 examples show how to [route around a low ceiling](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/examples/FindPath.java)
+and [find a shore with a way out](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/examples/FindShore.java).
+Cairn still reads the world, manages air, drives movement and confirms arrival.
 
 Run these from `fabric-client/` without starting the client. The Java tests
 need the Gradle dependencies available locally or a connection to fetch them.
@@ -203,7 +204,7 @@ need the Gradle dependencies available locally or a connection to fetch them.
   ask whether a player can reach a dropped item by walking, stepping or dropping.
   One route ends below the player's starting height. The other has no reachable
   pickup cell. Follow the search from [world observations](src/main/java/com/mcbot/fabricclient/WorldVoxelPerception.java)
-  to [A*](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.2.0/src/main/java/io/github/vasilisdragon/voxel/VoxelAStar.java). The path
+  to [A*](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/src/main/java/io/github/vasilisdragon/voxel/VoxelAStar.java). The path
   overlay draws the route at one height, so use the recorded
   coordinates to inspect vertical changes.
 * **Camera, movement and interaction.** The controllers decide where to look,

@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayDeque;
@@ -62,7 +63,7 @@ final class IronGolemDefensePackagePlanner {
     }
 
     /** Additional world facts that cannot be represented by generic voxel solidity alone. */
-    interface Perception extends GatherWoodLocalEgressPerception {
+    interface Perception extends LocalEgressPerception {
         boolean isProtectedBlock(int x, int y, int z);
 
         boolean isContainerBlock(int x, int y, int z);

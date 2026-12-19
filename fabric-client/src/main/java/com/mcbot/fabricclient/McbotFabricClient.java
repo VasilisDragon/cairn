@@ -5,6 +5,8 @@ import io.github.vasilisdragon.voxel.CollectTarget3DPlanner;
 import io.github.vasilisdragon.voxel.ConstructiveCollectPlanner;
 import io.github.vasilisdragon.voxel.ConstructiveVoxelAStar;
 import io.github.vasilisdragon.voxel.ExploreFrontierPlanner;
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.LocalEgressPlanner;
 import io.github.vasilisdragon.voxel.Nav3DRouteDiagnostic;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
@@ -6840,14 +6842,14 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     }
 
     static MissionStoneShaftRoutePreflight missionStoneShaftRoutePreflight(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> route
     ) {
         return missionStoneShaftRoutePreflight(perception, route, cell -> true);
     }
 
     static MissionStoneShaftRoutePreflight missionStoneShaftRoutePreflight(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> route,
         Predicate<VoxelCell> observedEnvelope
     ) {
@@ -33996,7 +33998,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 run.plan.anchor()
             )) {
                 run.reached = true;
-                if (run.plan.mode() == GatherWoodLocalEgressPlanner.Mode.NORMALIZED) {
+                if (run.plan.mode() == LocalEgressPlanner.Mode.NORMALIZED) {
                     run.canonicalOverride = run.plan.canonicalStart();
                 }
                 LOGGER.info(
@@ -34023,7 +34025,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     InputState.stop()
                 );
             }
-            if (run.plan.mode() == GatherWoodLocalEgressPlanner.Mode.SETTLE) {
+            if (run.plan.mode() == LocalEgressPlanner.Mode.SETTLE) {
                 return new ControlDecision(
                     lookIntentForAngles(effective, player.getYaw(), player.getPitch(), "gather_wood_local_egress_settle"),
                     InputState.stop()
@@ -34108,7 +34110,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         WorldVoxelPerception perception = gatherWoodLocalEgressPerception(client, rawStart, downstreamTarget);
         Set<VoxelCell> excluded = run.excludedByKey.computeIfAbsent(key, ignored -> new HashSet<>());
-        GatherWoodLocalEgressPlanner.Result result = GatherWoodLocalEgressPlanner.plan(
+        LocalEgressPlanner.Result result = LocalEgressPlanner.plan(
             perception,
             rawStart,
             player.getY(),
@@ -34172,12 +34174,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         int z = rawStart == null ? 0 : rawStart.z();
         return new WorldVoxelPerception(
             client.world,
-            x - GatherWoodLocalEgressPlanner.WATER_HORIZONTAL_RADIUS - 1,
-            x + GatherWoodLocalEgressPlanner.WATER_HORIZONTAL_RADIUS + 1,
+            x - LocalEgressPlanner.WATER_HORIZONTAL_RADIUS - 1,
+            x + LocalEgressPlanner.WATER_HORIZONTAL_RADIUS + 1,
             y - 5,
             y + 4,
-            z - GatherWoodLocalEgressPlanner.WATER_HORIZONTAL_RADIUS - 1,
-            z + GatherWoodLocalEgressPlanner.WATER_HORIZONTAL_RADIUS + 1
+            z - LocalEgressPlanner.WATER_HORIZONTAL_RADIUS - 1,
+            z + LocalEgressPlanner.WATER_HORIZONTAL_RADIUS + 1
         );
     }
 
@@ -34195,7 +34197,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (run == null || !run.rejectedKeys.add(key)) {
             return;
         }
-        GatherWoodLocalEgressPlanner.Plan plan = run.plan;
+        LocalEgressPlanner.Plan plan = run.plan;
         LOGGER.warn(
             "gather_wood.local_egress.rejected instanceId={} commandId={} consumer={} trigger={} mode={} rawStart={} canonicalStart={} anchor={} downstreamTarget={} attempt={} examinedCells={} verticalDelta={} elapsedMs={} reason={}",
             instanceId,
@@ -37685,7 +37687,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         final Map<String, Set<VoxelCell>> excludedByKey = new HashMap<>();
         final Set<String> gatherTreeTriggerKeys = new HashSet<>();
         final Set<String> rejectedKeys = new HashSet<>();
-        GatherWoodLocalEgressPlanner.Plan plan = null;
+        LocalEgressPlanner.Plan plan = null;
         VoxelCell rawStart = null;
         VoxelCell downstreamTarget = null;
         int attempt = 0;

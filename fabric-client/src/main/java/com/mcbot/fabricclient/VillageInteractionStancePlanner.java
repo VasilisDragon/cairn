@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayDeque;
@@ -74,7 +75,7 @@ final class VillageInteractionStancePlanner {
     }
 
     static Plan plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         VoxelCell target,
         Mode mode
@@ -215,7 +216,7 @@ final class VillageInteractionStancePlanner {
 
     /** One shared bounded traversal for a deterministic set of harvest targets. */
     static TargetPlan planAnyHarvest(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         List<VoxelCell> rawTargets
     ) {
@@ -335,7 +336,7 @@ final class VillageInteractionStancePlanner {
             selected.stance(), selected.route(), expanded, true, ""));
     }
 
-    static boolean safeStance(GatherWoodLocalEgressPerception perception, VoxelCell cell) {
+    static boolean safeStance(LocalEgressPerception perception, VoxelCell cell) {
         if (perception == null || cell == null
             || !perception.isStandable(cell.x(), cell.y(), cell.z())
             || !perception.isFullHeightSupport(cell.x(), cell.y() - 1, cell.z())) {
@@ -358,7 +359,7 @@ final class VillageInteractionStancePlanner {
     }
 
     private static boolean isGoal(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell,
         VoxelCell target,
         Mode mode
@@ -381,7 +382,7 @@ final class VillageInteractionStancePlanner {
      * state into the pure planner.
      */
     static boolean hasClearInteractionRay(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell stance,
         VoxelCell target
     ) {

@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.LocalEgressPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class GatherWoodLocalEgressTraversalTest {
@@ -51,20 +53,20 @@ class GatherWoodLocalEgressTraversalTest {
 
     @Test
     void modeTimeoutsStayBounded() {
-        assertEquals(3_000L, GatherWoodLocalEgressTraversal.timeoutMs(GatherWoodLocalEgressPlanner.Mode.SETTLE));
-        assertEquals(6_000L, GatherWoodLocalEgressTraversal.timeoutMs(GatherWoodLocalEgressPlanner.Mode.STEP));
-        assertEquals(8_000L, GatherWoodLocalEgressTraversal.timeoutMs(GatherWoodLocalEgressPlanner.Mode.SWIM));
+        assertEquals(3_000L, GatherWoodLocalEgressTraversal.timeoutMs(LocalEgressPlanner.Mode.SETTLE));
+        assertEquals(6_000L, GatherWoodLocalEgressTraversal.timeoutMs(LocalEgressPlanner.Mode.STEP));
+        assertEquals(8_000L, GatherWoodLocalEgressTraversal.timeoutMs(LocalEgressPlanner.Mode.SWIM));
         assertFalse(GatherWoodLocalEgressTraversal.timedOut(
-            GatherWoodLocalEgressPlanner.Mode.STEP, 1_000L, 6_999L));
+            LocalEgressPlanner.Mode.STEP, 1_000L, 6_999L));
         assertTrue(GatherWoodLocalEgressTraversal.timedOut(
-            GatherWoodLocalEgressPlanner.Mode.STEP, 1_000L, 7_000L));
+            LocalEgressPlanner.Mode.STEP, 1_000L, 7_000L));
     }
 
     @Test
     void normalizationSettleDryAndSwimHaveStrictArrivalSemantics() {
         VoxelCell anchor = new VoxelCell(2, 65, 3);
         assertTrue(GatherWoodLocalEgressTraversal.reached(
-            GatherWoodLocalEgressPlanner.Mode.NORMALIZED,
+            LocalEgressPlanner.Mode.NORMALIZED,
             new VoxelCell(2, 65, 3),
             65.0D,
             true,
@@ -72,7 +74,7 @@ class GatherWoodLocalEgressTraversalTest {
             anchor
         ));
         assertTrue(GatherWoodLocalEgressTraversal.reached(
-            GatherWoodLocalEgressPlanner.Mode.SETTLE,
+            LocalEgressPlanner.Mode.SETTLE,
             new VoxelCell(0, 64, 0),
             64.0D,
             true,
@@ -80,7 +82,7 @@ class GatherWoodLocalEgressTraversalTest {
             new VoxelCell(0, 64, 0)
         ));
         assertFalse(GatherWoodLocalEgressTraversal.reached(
-            GatherWoodLocalEgressPlanner.Mode.SWIM,
+            LocalEgressPlanner.Mode.SWIM,
             anchor,
             65.0D,
             true,
@@ -88,7 +90,7 @@ class GatherWoodLocalEgressTraversalTest {
             anchor
         ));
         assertTrue(GatherWoodLocalEgressTraversal.reached(
-            GatherWoodLocalEgressPlanner.Mode.STEP,
+            LocalEgressPlanner.Mode.STEP,
             anchor,
             65.0D,
             true,
@@ -125,6 +127,37 @@ class GatherWoodLocalEgressTraversalTest {
     }
 
     @Test
+    void boundedShorePlanUsesUnchangedTraversalArrivalAndTimeoutContracts() {
+        var pond = new SurfaceReturnTrailGapPlannerTest.TestWorld(-8, 8, 60, 68, -8, 8);
+        pond.floor(-8, 8, -8, 8, 63);
+        for (int x = pond.minX(); x <= pond.maxX(); x++) {
+            for (int z = pond.minZ(); z <= pond.maxZ(); z++) {
+                if (z == 0 && (x == 1 || x == 2)) {
+                    pond.support(x, 64, z);
+                } else {
+                    pond.water(x, 64, z);
+                    pond.hazard(x, 64, z);
+                }
+            }
+        }
+        VoxelCell start = new VoxelCell(0, 64, 0);
+        LocalEgressPlanner.Result result = LocalEgressPlanner.plan(
+            pond, start, 64.2D, false, true, null, Set.of());
+        assertTrue(result.found(), result.failureReason());
+        LocalEgressPlanner.Plan plan = result.plan();
+        VoxelCell waypoint = GatherWoodLocalEgressTraversal.nextWaypoint(plan.path(), start);
+        assertEquals(plan.anchor(), waypoint);
+        assertEquals(new GatherWoodLocalEgressTraversal.Drive(true, true, false),
+            GatherWoodLocalEgressTraversal.drive(plan.mode(), true, true, false, start, waypoint));
+        assertFalse(GatherWoodLocalEgressTraversal.reached(plan.mode(), waypoint, 65.0D, true, true, waypoint));
+        assertFalse(GatherWoodLocalEgressTraversal.reached(plan.mode(), waypoint, 65.0D, false, false, waypoint));
+        assertTrue(GatherWoodLocalEgressTraversal.reached(plan.mode(), waypoint, 65.0D, true, false, waypoint));
+        assertFalse(GatherWoodLocalEgressTraversal.timedOut(plan.mode(), 1_000L, 8_999L));
+        assertTrue(GatherWoodLocalEgressTraversal.timedOut(plan.mode(), 1_000L, 9_000L));
+        assertFalse(GatherWoodLocalEgressTraversal.canCompute(2));
+    }
+
+    @Test
     void rotatesBeforeMovingAndUsesBoundedStepAndSwimControls() {
         VoxelCell feet = new VoxelCell(0, 64, 0);
         VoxelCell level = new VoxelCell(1, 64, 0);
@@ -132,22 +165,22 @@ class GatherWoodLocalEgressTraversalTest {
         assertEquals(
             new GatherWoodLocalEgressTraversal.Drive(false, false, false),
             GatherWoodLocalEgressTraversal.drive(
-                GatherWoodLocalEgressPlanner.Mode.STEP, false, false, true, feet, level)
+                LocalEgressPlanner.Mode.STEP, false, false, true, feet, level)
         );
         assertEquals(
             new GatherWoodLocalEgressTraversal.Drive(true, true, false),
             GatherWoodLocalEgressTraversal.drive(
-                GatherWoodLocalEgressPlanner.Mode.STEP, true, false, true, feet, up)
+                LocalEgressPlanner.Mode.STEP, true, false, true, feet, up)
         );
         assertEquals(
             new GatherWoodLocalEgressTraversal.Drive(true, true, false),
             GatherWoodLocalEgressTraversal.drive(
-                GatherWoodLocalEgressPlanner.Mode.SWIM, true, true, false, feet, level)
+                LocalEgressPlanner.Mode.SWIM, true, true, false, feet, level)
         );
         assertEquals(
             new GatherWoodLocalEgressTraversal.Drive(true, false, true),
             GatherWoodLocalEgressTraversal.drive(
-                GatherWoodLocalEgressPlanner.Mode.SAFE_DROP,
+                LocalEgressPlanner.Mode.SAFE_DROP,
                 true,
                 false,
                 true,

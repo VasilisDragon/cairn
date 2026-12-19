@@ -8,6 +8,7 @@
 // for the public verifier today.
 
 import buildSnapshot from '../state/snapshot.js';
+import { authorizeWorkstationAccess, worldActionAuthorizationFromContext } from '../state/world_action_authorization.js';
 import {
   planMiningToolProgression,
   readBotInventoryCounts,
@@ -33,6 +34,7 @@ const SHALLOW_COBBLESTONE_HAZARD_SCAN_DEPTH = 2;
 const SHAFT_DIRECTIONS = Object.freeze(['west', 'north', 'south', 'east']);
 const BOOTSTRAP_CRAFTING_TABLE_PAD = Object.freeze({ dx: -3, dz: 3 });
 const WORKSTATION_PLACEMENT_SEARCH_RADIUS = 4;
+const WORKSTATION_REUSE_RADIUS = 8;
 const WORKSTATION_PLACEMENT_VERTICAL_RADIUS = 2;
 const BOOTSTRAP_WORKSTATION_VERTICAL_RADIUS = 2;
 const WORKSTATION_START_PROTECTION_RADIUS = 1;
@@ -68,7 +70,7 @@ export async function run(bot, params = {}, ctx = {}) {
 
   const state = ctx.callState || {};
   if (!state.phase) {
-    const planned = initializeMission(bot, params, normalized);
+    const planned = initializeMission(bot, params, normalized, ctx);
     if (!planned.ok) return failed(bot, ctx, planned.reason, params);
     Object.assign(state, planned.state);
   }
@@ -123,7 +125,7 @@ export async function run(bot, params = {}, ctx = {}) {
   };
 }
 
-function initializeMission(bot, params, normalized) {
+function initializeMission(bot, params, normalized, ctx) {
   const inventory = readBotInventoryCounts(bot);
   if (!inventory.ok) return { ok: false, reason: `inventory unavailable during progression planning: ${inventory.error}` };
   const explicitCrafts = params.optionalCrafts === undefined ? [] : normalizeCraftList(params.optionalCrafts);
@@ -136,7 +138,8 @@ function initializeMission(bot, params, normalized) {
     registry: bot.registry,
     optionalCrafts: params.optionalCrafts === undefined ? DEFAULT_OPTIONAL_CRAFTS : [],
     requiredCrafts: params.optionalCrafts === undefined ? [] : craftSplit.preMiningCrafts,
-    furnaceAccess: Boolean(params.furnace),
+    craftingTableAccess: hasNearbyWorkstation(bot, ctx, 'crafting_table'),
+    furnaceAccess: Boolean(params.furnace) || hasNearbyWorkstation(bot, ctx, 'furnace', params.furnaceMaxDistance),
   });
   if (params.requireSelfContainedFieldKit === true && progression.fieldKit?.execution?.selfContainedInFieldReady !== true) {
     return {
@@ -186,6 +189,25 @@ function initializeMission(bot, params, normalized) {
       postMiningCrafts: craftSplit.postMiningCrafts,
     },
   };
+}
+
+// Don't trust remembered placements. Craft and smelt recheck access again at use.
+function hasNearbyWorkstation(bot, ctx, name, maxDistance = WORKSTATION_REUSE_RADIUS) {
+  const id = bot.registry?.blocksByName?.[name]?.id;
+  if (id == null || !bot.findBlocks || !worldActionAuthorizationFromContext(ctx)) return false;
+  try {
+    const positions = bot.findBlocks({
+      matching: id,
+      maxDistance: Math.min(WORKSTATION_REUSE_RADIUS, maxDistance),
+      count: 32,
+    });
+    return positions.some(position => {
+      const block = bot.blockAt(position);
+      return block?.name === name && authorizeWorkstationAccess(bot, ctx, block.position, { blockName: name }).ok;
+    });
+  } catch {
+    return false;
+  }
 }
 
 async function runPreparationSteps(bot, params, ctx, state) {

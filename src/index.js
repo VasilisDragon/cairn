@@ -29,6 +29,7 @@ const [
   { installWorldActionBoundary, observeWorldActionSession },
   { createGracefulShutdown },
   { installMainSpawnHandler, installProcessHandler },
+  { waitForTestStart },
   { installIdleHumanization },
   { default: buildSnapshot },
   { default: config },
@@ -41,6 +42,7 @@ const [
   import('./state/world_action_authorization.js'),
   import('./runtime/shutdown.js'),
   import('./runtime/startup.js'),
+  import('./runtime/test_start.js'),
   import('./runtime/idle_humanization.js'),
   import('./state/snapshot.js'),
   import('./config.js'),
@@ -64,6 +66,9 @@ let executor = null;
 const shutdown = createGracefulShutdown({ bot, getExecutor: () => executor });
 
 installMainSpawnHandler(bot, async () => {
+  const startupDelayMs = positiveInteger(process.env.MCBOT_STARTUP_DELAY_MS);
+  const testStart = process.env.MCBOT_VERIFY_START === '1'
+    ? waitForTestStart(bot, process, startupDelayMs) : null;
   log.startup.info('main.spawned', { goal: GOAL || '(none — reactive-only)' });
 
   const runtimeContext = bot.runtimeContext
@@ -80,8 +85,11 @@ installMainSpawnHandler(bot, async () => {
     log.bot.info('snapshot', snap);
   }, 1500);
 
-  const startupDelayMs = positiveInteger(process.env.MCBOT_STARTUP_DELAY_MS);
-  if (startupDelayMs > 0) {
+  if (testStart) {
+    const check = await testStart;
+    log.startup.info('main.test-start', { check });
+    if (!check.ok) return shutdown('invalid-test-start');
+  } else if (startupDelayMs > 0) {
     log.startup.info('main.startup-delay', { ms: startupDelayMs });
     await sleep(startupDelayMs);
   }

@@ -126,28 +126,6 @@ export function parseSetupInventory(raw = '') {
 export function buildSetupAdminPlan(opts = {}) {
   const actions = [];
   if (opts.setupTeleport) {
-    const safe = safeTeleportColumn(opts.setupTeleport);
-    actions.push({
-      label: 'forceload-teleport-chunk',
-      plan: buildLiveAdminPlan([
-        'raw',
-        `minecraft:forceload add ${safe.x} ${safe.z}`,
-      ]),
-    });
-    actions.push({
-      label: 'support-teleport-floor',
-      plan: buildLiveAdminPlan([
-        'raw',
-        `minecraft:setblock ${safe.x} ${safe.y - 1} ${safe.z} minecraft:grass_block replace`,
-      ]),
-    });
-    actions.push({
-      label: 'clear-teleport-column',
-      plan: buildLiveAdminPlan([
-        'raw',
-        `minecraft:fill ${safe.x} ${safe.y} ${safe.z} ${safe.x} ${safe.y + 1} ${safe.z} minecraft:air replace`,
-      ]),
-    });
     actions.push({
       label: 'teleport-player',
       plan: buildLiveAdminPlan([
@@ -156,13 +134,6 @@ export function buildSetupAdminPlan(opts = {}) {
         String(opts.setupTeleport.x),
         String(opts.setupTeleport.y),
         String(opts.setupTeleport.z),
-      ]),
-    });
-    actions.push({
-      label: 'release-teleport-chunk',
-      plan: buildLiveAdminPlan([
-        'raw',
-        `minecraft:forceload remove ${safe.x} ${safe.z}`,
       ]),
     });
   }
@@ -361,6 +332,10 @@ export function evaluatePassCriteria(report, opts = {}) {
   if (!report.assertions || typeof report.assertions !== 'object') report.assertions = {};
   const itemGoal = report.mission?.itemGoal || {};
   const telemetry = report.plugin?.telemetrySummary || {};
+  if (opts.setupTeleport || report.diagnostics?.setup?.startCheck) {
+    report.assertions.verifiedStart = report.diagnostics?.setup?.startCheck?.ok === true
+      && report.diagnostics.setup.completed === true;
+  }
   const targetItemGoalMet = Boolean(itemGoal.item) &&
     itemGoal.met === true &&
     Number(itemGoal.have || 0) >= Number(itemGoal.count || 1);
@@ -383,7 +358,11 @@ export function evaluatePassCriteria(report, opts = {}) {
     failures: failedAssertions(report),
   };
   report.itemGoalVerifier = { ...report.ironTierVerifier };
-  if (ok) {
+  if (report.assertions.verifiedStart === false) {
+    report.ok = false;
+    report.outcome = 'invalid';
+    report.status = 'setup_failed';
+  } else if (ok) {
     report.ok = true;
     report.outcome = 'success';
     report.status = verifiedStatusForItem(itemGoal.item);
@@ -520,7 +499,8 @@ export function usage() {
     '- --fixture constrained uses --setup-inventory or the default stone_pickaxe/table/furnace/fuel kit',
     '- --fixture from_empty requires an empty inventory setup; pair it with --setup-clear-all',
     '- --setup-inventory format: "stone_pickaxe:1,coal:8,oak_planks:4,stick:4"',
-    '- --setup-starter-wood-fixture places a small grounded oak_log fixture near --setup-teleport without giving inventory',
+    '- --setup-teleport requires a dry, grounded start with two walkable exits before planning',
+    '- --setup-starter-wood-fixture explicitly builds a grass pad and places oak logs near --setup-teleport',
   ].join('\n');
 }
 

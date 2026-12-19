@@ -190,7 +190,64 @@ function lookSequenceIntent(instanceId, command, snapshot) {
   };
 }
 
-function navigatePointIntent(instanceId, command, snapshot) {
+// A setup batch runs asynchronously on the integrated server. Elapsed time
+// alone cannot tell us whether the player actually reached the fixture.
+function expireNavigationSetup(instanceId, command, nowMs) {
+  if (!command?.expectedStart || command.startedAt) return false;
+  const deadline = (command.setupIssuedAtMs ?? command.armedAtMs) + command.setupSettleMs + command.startTimeoutMs;
+  if (nowMs < deadline) return false;
+  commands.delete(instanceId);
+  completed.set(instanceId, {
+    ...command,
+    status: 'setup_failed',
+    reason: 'start_timeout',
+    completedAtMs: nowMs,
+  });
+  return true;
+}
+
+function checkNavigationStart(command, snapshot, nowMs) {
+  const { x, y, z, capturedAtMs, onGround, touchingWater } = snapshot ?? {};
+  const expected = command.expectedStart;
+  const readyAt = (command.setupIssuedAtMs ?? command.armedAtMs) + command.setupSettleMs;
+  const previous = command.startCheck;
+  const check = { x, y, z, capturedAtMs, onGround, touchingWater };
+  command.startCheck = check;
+  // The Fabric client and the local stub both use the host's epoch clock.
+  if (!Number.isSafeInteger(capturedAtMs) || capturedAtMs > nowMs || nowMs - capturedAtMs > 1000
+      || capturedAtMs <= command.lastStartCaptureMs) {
+    check.reason = 'setup_wait_fresh_snapshot';
+  } else if (capturedAtMs <= readyAt) {
+    check.reason = 'setup_settle';
+  } else {
+    command.lastStartCaptureMs = capturedAtMs;
+    if (![x, y, z].every(Number.isFinite)) {
+      check.reason = 'setup_invalid_position';
+    } else if (onGround !== true || touchingWater !== false) {
+      check.reason = 'setup_wait_dry_ground';
+    } else if (Math.floor(x) !== Math.floor(expected.x) || Math.floor(y) !== Math.floor(expected.y)
+        || Math.floor(z) !== Math.floor(expected.z)
+        || Math.hypot(x - expected.x, y - expected.y, z - expected.z) > 0.25) {
+      check.reason = 'setup_wrong_position';
+    } else if (previous?.reason !== 'setup_wait_stable' || capturedAtMs - previous.capturedAtMs > 1000
+        || Math.hypot(x - previous.x, y - previous.y, z - previous.z) > 0.05) {
+      check.reason = 'setup_wait_stable';
+    } else {
+      check.reason = 'start_verified';
+      command.setupSettled = true;
+      command.setupSettledAtMs = nowMs;
+      return null;
+    }
+  }
+  return { action: 'stop', forward: false, ttlMs: 250, reason: check.reason, commandId: command.id };
+}
+
+function navigationSetup(instanceId, command, snapshot) {
+  if (command.startedAt) return null;
+  const nowMs = Date.now();
+  if (expireNavigationSetup(instanceId, command, nowMs)) {
+    return { action: 'stop', forward: false, ttlMs: 250, reason: 'start_timeout', commandId: command.id };
+  }
   if (command.setupCommands && command.setupCommands.length > 0 && !command.setupIssued) {
     command.setupIssued = true;
     command.setupIssuedAtMs = Date.now();
@@ -204,6 +261,10 @@ function navigatePointIntent(instanceId, command, snapshot) {
       reason: 'setup_commands',
       commandId: command.id,
     };
+  }
+  if (command.expectedStart) {
+    command.lastSnapshot = snapshot;
+    return checkNavigationStart(command, snapshot, nowMs);
   }
   if (command.setupIssued && !command.setupSettled) {
     command.lastSnapshot = snapshot;
@@ -222,6 +283,7 @@ function navigatePointIntent(instanceId, command, snapshot) {
     }
     command.setupSettled = true;
     command.setupSettledAtMs = Date.now();
+    if (command.type === 'probe_navigation') return null;
     return {
       action: 'stop',
       forward: false,
@@ -230,7 +292,12 @@ function navigatePointIntent(instanceId, command, snapshot) {
       commandId: command.id,
     };
   }
+  return null;
+}
 
+function navigatePointIntent(instanceId, command, snapshot) {
+  const setup = navigationSetup(instanceId, command, snapshot);
+  if (setup) return setup;
   startCommandIfNeeded(instanceId, command, snapshot);
   command.lastSnapshot = snapshot;
   const dx = Number(command.targetX) - Number(snapshot.x);
@@ -297,7 +364,6 @@ function navigatePointIntent(instanceId, command, snapshot) {
     arriveEpsilon: command.arriveEpsilon,
     waypoints: command.waypoints,
     blockedCells: command.blockedCells,
-    serverCommands: command.setupCommands,
     ttlMs: 250,
     reason: 'navigating_to_point',
     commandId: command.id,
@@ -306,25 +372,8 @@ function navigatePointIntent(instanceId, command, snapshot) {
 }
 
 function nav3dDriveTestIntent(instanceId, command, snapshot) {
-  if (command.setupCommands && command.setupCommands.length > 0 && !command.setupIssued) {
-    command.setupIssued = true;
-    command.setupIssuedAtMs = Date.now();
-    command.lastSnapshot = snapshot;
-    console.log(`[brain] command ${command.id} issuing setup commands for ${instanceId}; count=${command.setupCommands.length}`);
-    return { action: 'setup_commands', forward: false, serverCommands: command.setupCommands, ttlMs: 250, reason: 'setup_commands', commandId: command.id };
-  }
-  if (command.setupIssued && !command.setupSettled) {
-    command.lastSnapshot = snapshot;
-    const elapsedMs = Date.now() - command.setupIssuedAtMs;
-    const waitingForGround = command.requireOnGroundAfterSetup && !snapshot.onGround;
-    const waitingForSettle = elapsedMs < command.setupSettleMs;
-    if (waitingForGround || waitingForSettle) {
-      return { action: 'stop', forward: false, ttlMs: 250, reason: waitingForGround ? 'setup_wait_grounded' : 'setup_settle', commandId: command.id, setupElapsedMs: elapsedMs };
-    }
-    command.setupSettled = true;
-    command.setupSettledAtMs = Date.now();
-    return { action: 'stop', forward: false, ttlMs: 250, reason: 'setup_settle', commandId: command.id };
-  }
+  const setup = navigationSetup(instanceId, command, snapshot);
+  if (setup) return setup;
   startCommandIfNeeded(instanceId, command, snapshot);
   command.lastSnapshot = snapshot;
   // Capture the ABSOLUTE target once at drive-start from the bot's REAL position + the offset (targetX/Y/Z are
@@ -359,25 +408,8 @@ function nav3dDriveTestIntent(instanceId, command, snapshot) {
 }
 
 function navigateTestIntent(instanceId, command, snapshot) {
-  if (command.setupCommands && command.setupCommands.length > 0 && !command.setupIssued) {
-    command.setupIssued = true;
-    command.setupIssuedAtMs = Date.now();
-    command.lastSnapshot = snapshot;
-    console.log(`[brain] command ${command.id} issuing setup commands for ${instanceId}; count=${command.setupCommands.length}`);
-    return { action: 'setup_commands', forward: false, serverCommands: command.setupCommands, ttlMs: 250, reason: 'setup_commands', commandId: command.id };
-  }
-  if (command.setupIssued && !command.setupSettled) {
-    command.lastSnapshot = snapshot;
-    const elapsedMs = Date.now() - command.setupIssuedAtMs;
-    const waitingForGround = command.requireOnGroundAfterSetup && !snapshot.onGround;
-    const waitingForSettle = elapsedMs < command.setupSettleMs;
-    if (waitingForGround || waitingForSettle) {
-      return { action: 'stop', forward: false, ttlMs: 250, reason: waitingForGround ? 'setup_wait_grounded' : 'setup_settle', commandId: command.id, setupElapsedMs: elapsedMs };
-    }
-    command.setupSettled = true;
-    command.setupSettledAtMs = Date.now();
-    return { action: 'stop', forward: false, ttlMs: 250, reason: 'setup_settle', commandId: command.id };
-  }
+  const setup = navigationSetup(instanceId, command, snapshot);
+  if (setup) return setup;
   startCommandIfNeeded(instanceId, command, snapshot);
   command.lastSnapshot = snapshot;
   // Absolute target captured once at start from the bot's REAL position + the X/Z offsets (same shape as
@@ -412,39 +444,8 @@ function navigateTestIntent(instanceId, command, snapshot) {
 }
 
 function probeNavigationIntent(instanceId, command, snapshot) {
-  if (command.setupCommands && command.setupCommands.length > 0 && !command.setupIssued) {
-    command.setupIssued = true;
-    command.setupIssuedAtMs = Date.now();
-    command.lastSnapshot = snapshot;
-    console.log(`[brain] command ${command.id} issuing setup commands for ${instanceId}; count=${command.setupCommands.length}`);
-    return {
-      action: 'setup_commands',
-      forward: false,
-      serverCommands: command.setupCommands,
-      ttlMs: 250,
-      reason: 'setup_commands',
-      commandId: command.id,
-    };
-  }
-  if (command.setupIssued && !command.setupSettled) {
-    command.lastSnapshot = snapshot;
-    const elapsedMs = Date.now() - command.setupIssuedAtMs;
-    const waitingForGround = command.requireOnGroundAfterSetup && !snapshot.onGround;
-    const waitingForSettle = elapsedMs < command.setupSettleMs;
-    if (waitingForGround || waitingForSettle) {
-      return {
-        action: 'stop',
-        forward: false,
-        ttlMs: 250,
-        reason: waitingForGround ? 'setup_wait_grounded' : 'setup_settle',
-        commandId: command.id,
-        setupElapsedMs: elapsedMs,
-      };
-    }
-    command.setupSettled = true;
-    command.setupSettledAtMs = Date.now();
-  }
-
+  const setup = navigationSetup(instanceId, command, snapshot);
+  if (setup) return setup;
   startCommandIfNeeded(instanceId, command, snapshot);
   command.lastSnapshot = snapshot;
   if (!command.probeIssued) {
@@ -1821,6 +1822,25 @@ function buildLookSequenceCommand(json) {
   };
 }
 
+function navigationStartOptions(json, setupCommands) {
+  // Recognize fixture placement at the command boundary, including
+  // "execute positioned ... run tp". Leave unrelated setup batches alone.
+  const placement = /^\/?(?:minecraft:)?(?:execute\s+.*\brun\s+\/?(?:minecraft:)?)?(?:tp|teleport|spreadplayers)\b/i;
+  if (json.expectedStart === undefined && !setupCommands.some((line) => placement.test(line))) {
+    if (json.startTimeoutMs !== undefined) throw new Error('startTimeoutMs requires expectedStart');
+    return {};
+  }
+  const { x, y, z } = json.expectedStart ?? {};
+  if (![x, y, z].every(Number.isFinite)) {
+    throw new Error('expectedStart must provide finite numeric x, y and z feet coordinates');
+  }
+  const startTimeoutMs = json.startTimeoutMs === undefined ? 10000 : json.startTimeoutMs;
+  if (!Number.isSafeInteger(startTimeoutMs) || startTimeoutMs < 1 || startTimeoutMs > 10000) {
+    throw new Error('startTimeoutMs must be an integer from 1 to 10000');
+  }
+  return { expectedStart: { x, y, z }, startTimeoutMs, lastStartCaptureMs: 0 };
+}
+
 function buildNavigatePointCommand(json) {
   const targetX = Number(json.targetX);
   const targetZ = Number(json.targetZ);
@@ -1849,17 +1869,19 @@ function buildNavigatePointCommand(json) {
     }
     return { x: Math.floor(x), z: Math.floor(z) };
   });
-  const setupCommands = Array.isArray(json.setupCommands)
-    ? json.setupCommands
-      .map((command) => String(command || '').trim())
-      .filter(Boolean)
-      .slice(0, 24)
-    : [];
+  // Truncation can silently drop the teleport at the end of a fixture.
+  const commands = json.setupCommands === undefined ? [] : json.setupCommands;
+  if (!Array.isArray(commands) || commands.length > 24
+      || commands.some(line => typeof line !== 'string' || !line.trim())) {
+    throw new Error('setupCommands must be an array of up to 24 nonempty command strings');
+  }
+  const setupCommands = commands.map(line => line.trim());
   const setupSettleMs = Number(json.setupSettleMs ?? 250);
   if (!Number.isFinite(setupSettleMs) || setupSettleMs < 0 || setupSettleMs > 60000) {
     throw new Error('setupSettleMs must be >=0 and <=60000');
   }
   return {
+    ...navigationStartOptions(json, setupCommands),
     id: `nav-${Date.now()}`,
     type: json.type,
     targetX,
@@ -2272,6 +2294,7 @@ const server = http.createServer(async (req, res) => {
         writeText(res, 400, '{"ok":false,"error":"missing instanceId"}\n');
         return;
       }
+      expireNavigationSetup(instanceId, commands.get(instanceId), Date.now());
       writeText(res, 200, JSON.stringify({
         ok: true,
         instanceId,

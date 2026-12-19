@@ -106,6 +106,26 @@ with `((Invoke-WebRequest $statusUrl).Content | ConvertFrom-Json).completed`.
 Use Toggle Bot to take back control. The stub keeps pending commands while
 you drive manually. Close the client and stop the stub with Ctrl+C to clear them.
 
+### Checking a navigation trial's starting position
+
+For `navigate_to_point`, `probe_navigation`, `navigate_test` and
+`nav3d_drive_test`, include `expectedStart` in the command body to check
+the player's feet. The stub requires it when setup uses `tp`, `teleport`
+or `spreadplayers`. Use a known landing in a disposable world. A random
+spread center alone cannot establish the intended feet position.
+
+```json
+{"type":"navigate_to_point","targetX":9,"targetZ":2,"expectedStart":{"x":4.5,"y":72,"z":-3.5}}
+```
+
+After `setupSettleMs`, two fresh snapshots must show the player dry and
+grounded in the requested block, within 0.25 blocks of the start and
+within 0.05 blocks of each other. Check `startCheck` in `/status` for the
+observed position and reason. Keep setup batches to 24 commands or fewer.
+If verification times out (`startTimeoutMs`, default and maximum 10,000 ms),
+the stub reports `setup_failed` without starting the trial or recording
+route samples. This checks placement only. A route may still be blocked.
+
 ### Provider-free Phase-A descent lifetime
 
 The provider-free mission entrypoint is `brain/fabric-brain-mission.js`.

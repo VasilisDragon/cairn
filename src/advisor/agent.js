@@ -3,13 +3,17 @@
 //   2. plan(goal, snapshot) -> ordered skill calls.
 //   3. executor.runUntilDone()
 //   4. On queue:failure -> replan(goal, fresh snapshot, lastFailure) -> repeat.
-//   5. On queue:empty   -> goal complete.
+//   5. On queue:empty   -> verify recognized inventory goals before reporting success.
 //
 // Caps the number of re-plan cycles to avoid infinite loops.
 
+import minecraftData from 'minecraft-data';
+import config from '../config.js';
 import log from '../logger.js';
+import { readBotInventoryItems } from '../state/materials.js';
 import buildSnapshot from '../state/snapshot.js';
 import { getAdvisorCostSnapshot as getAdvisorCostSnapshotFn } from './deepseek.js';
+import { itemChainProgressIndex, parseItemChainGoal, validateItemChainGoalCompletion } from './item_goal.js';
 import { plan as planFn, replan as replanFn } from './planner.js';
 import { validatePlanActivation as validatePlanActivationFn } from './plan_guard.js';
 
@@ -32,6 +36,8 @@ export class AdvisorAgent {
 
   async pursue(goal) {
     log.advisor.info('goal.start', { goal });
+    const itemsByName = this.bot?.registry?.itemsByName ?? minecraftData(config.minecraft.version)?.itemsByName;
+    const itemGoal = parseItemChainGoal(goal, itemsByName);
     let snapshot = this._buildSnapshot();
     let planResult;
     try {
@@ -47,7 +53,7 @@ export class AdvisorAgent {
     }
 
     while (true) {
-      const activation = this._validateActivation(goal, planResult.plan, snapshot);
+      const activation = this._validateActivation(goal, planResult.plan, snapshot, itemGoal);
       if (!activation.ok) return activation.result;
 
       this.executor.clear();
@@ -81,6 +87,15 @@ export class AdvisorAgent {
         return { ok: false, reason: 'queue failure listener cleanup failed: ' + listenerCleanupFailure };
       }
 
+      if (!failureSeen && itemGoal) {
+        const completion = this._checkInventory(goal, itemGoal);
+        if (completion.inventoryUnavailable) return completion;
+        if (!completion.ok) {
+          const params = { targetItem: itemGoal.item, targetCount: itemGoal.count };
+          log.advisor.warn('goal.completion-rejected', { goal, ...params, have: completion.have, reason: completion.reason });
+          failureSeen = { skill: 'goal_completion', params, reason: completion.reason };
+        }
+      }
       if (!failureSeen) {
         log.advisor.info('goal.complete', { goal, replans: this.replans });
         return { ok: true, reason: 'goal complete', replans: this.replans };
@@ -112,12 +127,27 @@ export class AdvisorAgent {
     }
   }
 
-  _validateActivation(goal, plan, proposedFromSnapshot) {
+  _checkInventory(goal, itemGoal) {
+    // Planner snapshots cap the inventory summary, so a missing entry cannot prove a shortage.
+    const inventory = readBotInventoryItems(this.bot);
+    if (!inventory.ok || typeof this.bot?.inventory?.items !== 'function') {
+      return { ok: false, inventoryUnavailable: true, reason: 'inventory unavailable: ' + (inventory.error || 'missing item reader') };
+    }
+    return validateItemChainGoalCompletion(goal, { inventory: inventory.items }, itemGoal);
+  }
+
+  _validateActivation(goal, plan, proposedFromSnapshot, itemGoal) {
     const currentSnapshot = this._buildSnapshot();
-    const activation = this.validatePlanActivation(plan, currentSnapshot, {
+    let activation = this.validatePlanActivation(plan, currentSnapshot, {
       ...this.activationGuardOptions,
       proposedFromSnapshot,
     });
+    if (activation.ok && itemGoal && !activation.safetyReasons?.length && itemChainProgressIndex(plan) === -1) {
+      const completion = this._checkInventory(goal, itemGoal);
+      if (!completion.ok) {
+        activation = { ...activation, ok: false, reason: 'no-op plan: ' + completion.reason, badIndex: 0 };
+      }
+    }
     if (activation.ok) {
       log.advisor.info('goal.plan-activation-ok', {
         goal,

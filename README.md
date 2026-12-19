@@ -31,6 +31,10 @@ objective resumed. It is **fair-play by construction** — inheriting
 vanilla reach, cooldowns, and turn-rate limits because it acts only through
 the client's own input.
 
+[Try a camera turn in the Fabric client](fabric-client/README.md#try-the-client-from-a-fresh-checkout)
+with the local Node stub, or [explore the planners offline](fabric-client/README.md#try-the-planners-offline).
+Neither example needs a model account.
+
 ### Fresh-world qualification status
 
 The Fabric runtime now preserves terminal survival evidence during a graceful

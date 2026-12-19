@@ -119,7 +119,8 @@ function makeBot(opts = {}) {
     },
     pathfinderOwner: {
       acquire: () => ({ token: { id: 'place-workstation-test' }, release() {} }),
-      setGoal: () => {
+      setGoal: (token, goal, options) => {
+        opts.onSetGoal?.({ bot, goal, options });
         setImmediate(() => bot.emit('goal_reached'));
         return true;
       },
@@ -230,6 +231,34 @@ test('place_workstation avoids existing workstation blocks as placement support'
   assert.equal(harness.bot.blockAt(result.state.placedAt).name, 'crafting_table');
   assert.deepEqual(runtimeContext.placedWorkstations.crafting_table, result.state.placedAt);
   assert.ok(result.state.placementSearch.checked > 1);
+});
+
+test('place_workstation walks once for a distant origin and checks current protection before placement', async () => {
+  for (const protectOnArrival of [false, true]) {
+    const protectedPositions = new Set();
+    let walks = 0;
+    const harness = makeBot({
+      inventory: { furnace: 1 },
+      onSetGoal({ bot, goal, options }) {
+        walks++;
+        assert.equal(goal.x, 10);
+        assert.equal(options.movements.canDig, false);
+        bot.entity.position = new Vec3(9, 64, 0);
+        if (protectOnArrival) protectedPositions.add('10,64,0');
+      },
+    });
+    const result = await runPlaceWorkstation(
+      harness.bot,
+      { workstation: 'furnace', action: 'place', x: 10, y: 64, z: 0, searchRadius: 0, verticalRadius: 0 },
+      ctx({ protectedPositions }),
+    );
+
+    assert.equal(walks, 1);
+    assert.equal(result.ok, !protectOnArrival);
+    assert.equal(harness.placed.length, protectOnArrival ? 0 : 1);
+    if (protectOnArrival) assert.equal(result.placementSearch.failureCounts.targetProtected, 1);
+    else assert.deepEqual(result.state.placedAt, { x: 10, y: 64, z: 0 });
+  }
 });
 
 test('place_workstation rejects missing inventory before placement', async () => {

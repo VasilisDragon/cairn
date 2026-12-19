@@ -557,6 +557,53 @@ test('awaitCollectBlock falls back to collectBlock when a target is outside pick
   ]);
 });
 
+test('awaitCollectBlock retires an unreachable tree log after pathing', async () => {
+  const target = block('oak_log', 5, 64, 0);
+  const calls = [];
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 }, onGround: true },
+    blockAt: () => target,
+    pathfinder: { async goto() { calls.push('goto'); } },
+    canDigBlock: () => false,
+    async dig() { calls.push('dig'); },
+    collectBlock: { async collect() { calls.push('collect'); } },
+  };
+
+  const result = await awaitCollectBlock(bot, target, new AbortController().signal);
+  assert.equal(result.kind, 'manualDigUnreachable');
+  assert.deepEqual(result.target.pos, target.position);
+  assert.deepEqual(calls, ['goto']);
+});
+
+test('awaitCollectBlock honors a movement refusal and rechecks permission before plugin fallback', async () => {
+  const target = block('jungle_log', 5, 64, 0);
+  const live = { ...target };
+  const calls = [];
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 }, onGround: true },
+    blockAt: () => live,
+    pathfinder: {
+      async goto() { calls.push('goto'); },
+      movements: { safeToBreak: () => false },
+    },
+    canDigBlock: () => true,
+    async dig() { calls.push('dig'); },
+    collectBlock: { async collect() { calls.push('collect'); } },
+  };
+
+  for (const allowed of [false, true]) {
+    calls.length = 0;
+    const result = await awaitCollectBlock(bot, target, new AbortController().signal, {
+      authorizeDig(current) {
+        calls.push('authorize');
+        return { ok: allowed && current === live };
+      },
+    });
+    assert.equal(result.kind, allowed ? 'completed' : 'worldActionDenied');
+    assert.deepEqual(calls, allowed ? ['goto', 'authorize', 'collect'] : ['goto', 'authorize']);
+  }
+});
+
 test('awaitCollectBlock retries path-then-dig collect when the bot becomes airborne mid-dig', async () => {
   const target = {
     name: 'diamond_ore',

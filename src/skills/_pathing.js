@@ -664,6 +664,10 @@ function withDigStopError(result, digStopError) {
   return digStopError ? { ...result, digStopError } : result;
 }
 
+export function isTreeLogBlock(blockName) {
+  return /(?:^|_)(log|stem|hyphae)$/.test(String(blockName || ''));
+}
+
 async function collectBlockWithDefensiveDig(bot, target, collectOptions, signal, opts = {}) {
   // humanizer: awaitCollectBlock routes this helper through collectBlock humanization when installed.
   if (opts.airborneAwareDig === false || !canUseDefensiveCollectPath(bot)) {
@@ -687,7 +691,7 @@ async function collectBlockWithDefensiveDig(bot, target, collectOptions, signal,
   if (!block) return { kind: 'completed', mode: 'collectBlockManual', vanished: true };
   // humanizer fallback: if manual guarded dig cannot own the break, defer to the collectBlock boundary.
   if (typeof bot.canDigBlock === 'function' && !bot.canDigBlock(block)) {
-    if (isTreeLogBlockName(block.name)) {
+    if (isTreeLogBlock(block.name)) {
       return {
         kind: 'manualDigUnreachable',
         reason: `tree log not diggable after pathing: ${block.name}`,
@@ -699,15 +703,8 @@ async function collectBlockWithDefensiveDig(bot, target, collectOptions, signal,
     return invokeAuthorizedCollectBlock(bot, target, collectOptions, opts);
   }
   if (typeof bot.pathfinder?.movements?.safeToBreak === 'function' && !bot.pathfinder.movements.safeToBreak(block)) {
-    if (!canBypassSafeToBreakForManualCollect(block, opts)) {
-      // humanizer fallback: collectBlock boundary owns this raw collect call.
-      return invokeAuthorizedCollectBlock(bot, target, collectOptions, opts);
-    }
-    log.executor.info('collect.defensive-dig.safe-to-break-bypass', {
-      block: block.name,
-      pos: blockPositionRecord(block.position),
-      reason: 'tree-log manual dig policy',
-    });
+    // A refusal can reflect a hazard or a protected block, even for logs.
+    return invokeAuthorizedCollectBlock(bot, block, collectOptions, opts);
   }
 
   const straightDownSafety = inspectStraightDownDigSafety(bot, block, opts);

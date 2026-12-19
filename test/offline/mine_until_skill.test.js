@@ -262,6 +262,33 @@ test('mine_until propagates non-exhaustion collect failures with the target bloc
   assert.equal(result.minedTargetCount, 0);
 });
 
+test('mine_until abandons water-pocket targets after repeated water escape preempts', async () => {
+  const harness = makeMiningHarness([
+    { name: 'iron_ore', position: pos(3, 64, 0) },
+  ], {
+    inventory: { iron_pickaxe: 1 },
+    toolRequirements: true,
+  });
+
+  const params = { count: 1, ores: ['iron_ore'] };
+  const callState = {};
+  const acquire = harness.bot.pathfinderOwner.acquire;
+  harness.bot.pathfinderOwner.acquire = () => null;
+  harness.bot.entity.isInWater = true;
+  for (const reactiveState of ['HAZARD', ...Array(12).fill('WATER_ESCAPE')]) {
+    const interrupted = await runMineUntil(harness.bot, params, ctx({ callState, reactiveState }));
+    assert.equal(interrupted.preempted, true);
+  }
+
+  harness.bot.pathfinderOwner.acquire = acquire;
+  harness.bot.entity.isInWater = false;
+  const result = await runMineUntil(harness.bot, params, ctx({ callState }));
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /abandoned water-pocket targets after 12 WATER_ESCAPE preempts/);
+  assert.equal(result.waterEscapePreempts, 12);
+  assert.deepEqual(harness.collected, []);
+});
+
 test('mine_until validates ore-like known block targets', async () => {
   const harness = makeMiningHarness([{ name: 'coal_ore', position: pos(3, 64, 0) }]);
 

@@ -4,6 +4,7 @@ import { run as runCollect } from './collect.js';
 
 const DEFAULT_MAX_DISTANCE = 64;
 const DEFAULT_MAX_ATTEMPTS = 32;
+const WATER_ESCAPE_PREEMPT_LIMIT = 12;
 const DEFAULT_ORES = Object.freeze([
   'diamond_ore',
   'deepslate_diamond_ore',
@@ -52,12 +53,21 @@ export async function run(bot, params = {}, ctx = {}) {
   if (!state.minedBlocks) state.minedBlocks = {};
   if (!state.toolBlockedTargets) state.toolBlockedTargets = {};
   if (!state.collectStates) state.collectStates = {};
+  if (!state.waterEscapePreempts) state.waterEscapePreempts = 0;
 
   const deadlineAtMs = target.durationMs ? state.startedAtMs + target.durationMs : Infinity;
   let stopReason = null;
 
   while (shouldContinue(state, target, deadlineAtMs)) {
     if (ctx.signal?.aborted) return preempted(bot, ctx, 'reactive preempt during mine_until');
+    if (state.waterEscapePreempts >= WATER_ESCAPE_PREEMPT_LIMIT) {
+      return failed(
+        bot,
+        ctx,
+        `mine_until abandoned water-pocket targets after ${state.waterEscapePreempts} WATER_ESCAPE preempts`,
+        mineSummary(state),
+      );
+    }
     const round = await collectOneVisibleOre(bot, ores.targets, {
       ctx,
       state,
@@ -66,7 +76,10 @@ export async function run(bot, params = {}, ctx = {}) {
       deadlineAtMs,
     });
 
-    if (round?.preempted) return round;
+    if (round?.preempted) {
+      if (round.state?.reactiveState === 'WATER_ESCAPE') state.waterEscapePreempts += 1;
+      return round;
+    }
     if (!round.ok) {
       if (round.noVisibleTargets) {
         stopReason = round.blockedByTool ? 'no-harvestable-visible-targets' : 'no-visible-targets';
@@ -220,6 +233,7 @@ function mineSummary(state) {
   return {
     attempts: state.attempts,
     minedTargetCount: state.minedTargetCount,
+    waterEscapePreempts: state.waterEscapePreempts || 0,
     minedCounts: countItems(Object.entries(state.minedCounts || {}).map(([name, count]) => ({ name, count }))),
     minedBlocks: countItems(Object.entries(state.minedBlocks || {}).map(([name, count]) => ({ name, count }))),
     toolBlockedTargets: sortToolBlockedTargets(state.toolBlockedTargets),

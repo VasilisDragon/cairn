@@ -74,6 +74,16 @@ class SurvivalPlannerTest {
     }
 
     @Test
+    void surfaceJumpAboveWaterDoesNotCountAsAShoreExit() {
+        var wading = new SurvivalPlanner.State(SurvivalPlanner.Mode.WADING_OUT);
+        // At the top of a jump both water flags can clear before there is any footing.
+        var airborne = water(20f, false, false, 300, false);
+        var decision = SurvivalPlanner.decide(wading, airborne, CFG);
+        assertEquals(SurvivalPlanner.Action.SWIM_TO_SHORE, decision.action());
+        assertEquals(SurvivalPlanner.Mode.WADING_OUT, decision.state().mode());
+    }
+
+    @Test
     void wadeOutCompletesOnlyOnStableDryGround() {
         SurvivalPlanner.State wading = new SurvivalPlanner.State(SurvivalPlanner.Mode.WADING_OUT);
         SurvivalPlanner.Decision d = SurvivalPlanner.decide(wading, water(20f, false, false, 300, true), CFG);

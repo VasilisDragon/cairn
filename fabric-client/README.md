@@ -48,25 +48,63 @@ integrated singleplayer.
 Set `JAVA_HOME` to a JDK 21 installation before invoking the wrapper. The
 repository deliberately does not track a machine-specific `org.gradle.java.home`.
 
-## Run
+## Try the client from a fresh checkout
 
-```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\run-brain.ps1                 # deterministic stub
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\run-brain-deepseek.ps1        # DeepSeek-backed brain
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\run-client.ps1 -InstanceId fabric-dev -BrainUrl http://127.0.0.1:8765/intent -AutoSingleplayer
-.\send-command.ps1 -InstanceId fabric-dev -Blocks 2
+Start with a camera turn in a disposable single-player world. This uses the
+[local stub](brain/fabric-brain-stub.js) and needs no model, API key, or npm
+install. Use Node.js 22 or newer and JDK 21. Run the examples from
+`fabric-client/`. The first Gradle run downloads the game and dependencies.
+
+**1. Start the stub** in one terminal and leave it running.
+
+```sh
+node brain/fabric-brain-stub.js
 ```
 
-Resource-controlled launchers intentionally refuse in-process invocation such as
-`.\run-client.ps1`. Each must be the `-File` entrypoint of a dedicated `pwsh`
-process so its kill-on-close containment cannot outlive the MCBot workload or
-capture unrelated programs launched later from a reusable terminal.
-
-After a dev world exists under `run\saves`, launch directly into it:
+**2. Launch Minecraft** in a second terminal. Set a fixed instance ID so the
+stub can match your command to this client. Otherwise the mod picks a new
+ID at startup.
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\run-client.ps1 -InstanceId fabric-dev -QuickPlayWorld mcbot-dev
+$env:MCBOT_FABRIC_INSTANCE_ID = 'fabric-dev'
+.\gradlew.bat runClient
 ```
+
+On macOS or Linux, use `MCBOT_FABRIC_INSTANCE_ID=fabric-dev ./gradlew runClient`.
+
+Control starts **on**. Before opening a world, bind **Toggle Bot (start / stop)**
+under Options → Controls → Key Binds → MCBot. You can also bind the cockpit
+HUD and path overlay there. Create a new flat, peaceful test world and leave
+the game unpaused. The client can react to danger even when the stub is idle.
+
+**3. Check the connection** in a third terminal with PowerShell 7. The first
+request checks the stub. The second should show a player snapshot once the
+client is in the world.
+
+```powershell
+$base = 'http://127.0.0.1:8765'
+Invoke-RestMethod "$base/health"
+$statusUrl = "$base/status?instanceId=fabric-dev"
+((Invoke-WebRequest $statusUrl).Content | ConvertFrom-Json).snapshot
+```
+
+If the snapshot is empty, check the instance ID and the brain URL in the
+client log. The default endpoint is `http://127.0.0.1:8765/intent`.
+Keep the stub on loopback.
+
+**4. Ask the camera to turn** in that same PowerShell session. The first
+line of the request identifies the client. The second line is JSON.
+
+```powershell
+$body = "instanceId:fabric-dev`n" + '{"type":"look_sequence","steps":[{"yaw":45,"pitch":0},{"yaw":-45,"pitch":0}]}'
+Invoke-RestMethod -Method Post -Uri "$base/command" -ContentType 'text/plain' -Body $body
+```
+
+Return to the game. The stub logs completion after it observes both angles.
+An accepted command alone only means the stub queued it. Check the result
+with `((Invoke-WebRequest $statusUrl).Content | ConvertFrom-Json).completed`.
+Use Toggle Bot to take back control. The stub keeps pending commands while
+you drive manually. Close the client and stop the stub with Ctrl+C to clear them.
 
 ### Provider-free Phase-A descent lifetime
 
@@ -88,12 +126,13 @@ $env:MCBOT_FABRIC_DEEPSEEK_MAX_TTL_MS = '255000'
 $env:MCBOT_FABRIC_BRAIN_MAX_TTL_MS = '255000'
 ```
 
-These are configuration assignments, not a launcher. Use the tracked Node
-entrypoint and Fabric/Gradle client setup in your existing resource-controlled
-workflow; this port does not supply the private operational launchers mentioned
-in the development examples above. Separate shells must inherit the appropriate
-settings. No provider credentials, setup commands or target hints are required
-by this lifetime policy.
+To try the autonomous mission, first close the client and stop the stub.
+Run `npm ci` at the repository root once for the mission brain's dependencies.
+From `fabric-client/`, apply the settings above in **both** terminals. Start
+`node brain/fabric-brain-mission.js` in the first and relaunch the client as
+in step 2 in the second. This brain starts making its own decisions as soon
+as it receives snapshots. Use a disposable world. The camera command and
+`/status` example above are specific to the stub.
 
 The brain's default maximum is 15,000 ms and the client's is 500 ms. A full-depth
 descent cannot fit those defaults: the mission stops with
@@ -118,18 +157,19 @@ Phase-A gate or establish dragon readiness; `northStarEligible=false`.
 ### Do-not-touch regions
 
 The live client can protect exact blocks or inclusive cuboids with
-`-DoNotTouchRegion` (or `MCBOT_FABRIC_DO_NOT_TOUCH_REGIONS`). Each entry is
-scoped to the opaque `world-v1-...` identity in the
+`MCBOT_FABRIC_DO_NOT_TOUCH_REGIONS`. Set it before starting the client.
+Each entry is scoped to the opaque `world-v1-...` identity in the
 `world_action.identity` startup log and an exact dimension. A point uses
 `<world-id>|<dimension>@<x>,<y>,<z>`; a cuboid appends
-`..<x>,<y>,<z>`. For example:
+`..<x>,<y>,<z>`. Replace the placeholder with your world's ID.
 
 ```powershell
 $worldId = 'world-v1-<64 lowercase hex characters from the client snapshot>'
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\run-client.ps1 -QuickPlayWorld mcbot-dev -DoNotTouchRegion @(
+$env:MCBOT_FABRIC_DO_NOT_TOUCH_REGIONS = @(
   "$worldId|minecraft:overworld@248,68,428",
   "$worldId|minecraft:overworld@290,16,354..292,19,356"
-)
+) -join ';'
+.\gradlew.bat runClient
 ```
 
 The policy is parsed once at startup and held as an immutable snapshot; no
@@ -149,15 +189,41 @@ cuboid disables **all** fixture commands, including `/setblock`, `/fill`,
 also denies the whole batch. The client checks this before enqueueing and again
 on the integrated-server thread before each command executes.
 
-Build / run the JUnit suite directly:
+## Try the planners offline
+
+Run these from `fabric-client/` without starting the client. The Java tests
+need the Gradle dependencies available locally or a connection to fetch them.
+
+* **3D navigation.** [Two recorded pickups](src/test/java/com/mcbot/fabricclient/Nav3DCollectCorpusTest.java)
+  ask whether a player can reach a dropped item by walking, stepping or dropping.
+  One route ends below the player's starting height. The other has no reachable
+  pickup cell. Follow the search from [voxel observations](src/main/java/com/mcbot/fabricclient/VoxelPerception.java)
+  to [A*](src/main/java/com/mcbot/fabricclient/VoxelAStar.java). The path
+  overlay draws the route at one height, so use the recorded
+  coordinates to inspect vertical changes.
+* **Camera, movement and interaction.** The controllers decide where to look,
+  how to move, and which action to apply this tick. The [interaction controller](src/main/java/com/mcbot/fabricclient/FabricInteractionController.java)
+  tracks whether the client actually applied a requested action. A held
+  mining gesture can span many ticks without issuing two updates in one tick.
+* **World memory.** [The memory tests](brain/mission-world-memory.test.mjs)
+  show how to remember a container after restart, reject stale contents and
+  distinguish nearby resources from inventory. These use Node alone.
 
 ```powershell
-.\gradlew build
-.\gradlew test
+.\gradlew.bat test --tests '*Nav3DCollectCorpusTest' --tests '*FabricGazeControllerTest' --tests '*FabricLocomotionControllerTest' --tests '*FabricInteractionControllerTest'
+node --test brain/mission-world-memory.test.mjs brain/opportunity-ledger.test.mjs
 ```
 
-The brain endpoint defaults to `http://127.0.0.1:8765/intent`
-(`MCBOT_FABRIC_BRAIN_URL` overrides it).
+## Build and test
+
+From `fabric-client/`, run the JUnit tests or build the mod in `build/libs/`.
+
+```powershell
+.\gradlew.bat test
+.\gradlew.bat build
+```
+
+On macOS or Linux use `./gradlew` in place of `.\gradlew.bat`.
 
 ## Entrypoint
 

@@ -741,7 +741,7 @@ test('readRequestBody enforces its UTF-8 byte limit at a multibyte boundary', as
   );
 });
 
-test('fabric brain stub accepts 128 KiB of UTF-8 and rejects one byte more', async (t) => {
+async function startFabricStub(t) {
   const port = await availablePort();
   const stubPath = fileURLToPath(new URL('./fabric-brain-stub.js', import.meta.url));
   const child = spawn(process.execPath, [stubPath], {
@@ -756,7 +756,11 @@ test('fabric brain stub accepts 128 KiB of UTF-8 and rejects one byte more', asy
     }
   });
   await waitForStub(child, port);
+  return port;
+}
 
+test('fabric brain stub accepts 128 KiB of UTF-8 and rejects one byte more', async (t) => {
+  const port = await startFabricStub(t);
   const maxBytes = 128 * 1024;
   const accepted = await postIntent(port, fabricBodyOfSize(maxBytes));
   assert.equal(accepted.status, 200);
@@ -764,6 +768,124 @@ test('fabric brain stub accepts 128 KiB of UTF-8 and rejects one byte more', asy
 
   const rejected = await postIntent(port, fabricBodyOfSize(maxBytes + 1));
   assert.ok(rejected.error || rejected.status === 500, 'expected the oversized request to be rejected');
+});
+
+async function navigationFixture(t) {
+  const port = await startFabricStub(t);
+  const base = 'http://127.0.0.1:' + port;
+  async function post(endpoint, data, status = 200) {
+    const response = await fetch(base + endpoint, {
+      method: 'POST',
+      body: 'instanceId:nav\n' + JSON.stringify(data),
+      signal: AbortSignal.timeout(5000),
+    });
+    const text = await response.text();
+    assert.equal(response.status, status, text);
+    return JSON.parse(text.split('\n')[1]);
+  }
+  const expectedStart = { x: 4.5, y: 72, z: -3.5 };
+  const pose = { ...expectedStart, onGround: true, touchingWater: false, yaw: 0, pitch: 0 };
+  return {
+    arm: (fields, status) => post('/command', {
+      type: 'navigate_to_point', targetX: 9, targetY: 0, targetZ: 2,
+      expectedStart, setupCommands: ['tp @p 4 72 -4'], setupSettleMs: 0, ...fields,
+    }, status),
+    observe: async (fields = {}) => {
+      // ClientSnapshot.capturedAtMs is the local wall clock on a later tick.
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return post('/intent', { ...pose, capturedAtMs: Date.now(), ...fields });
+    },
+    status: async () => (await fetch(base + '/status?instanceId=nav')).json(),
+  };
+}
+
+test('navigation trials start only after two fresh and stable observations of the requested feet', async (t) => {
+  const { arm, observe, status } = await navigationFixture(t);
+  for (const type of ['navigate_to_point', 'probe_navigation', 'nav3d_drive_test', 'navigate_test']) {
+    await arm({ type });
+    assert.equal((await observe()).action, 'setup_commands');
+    // The prior position can already be at the goal. Never count that as arrival.
+    assert.equal((await observe({ x: 9, z: 2 })).reason, 'setup_wrong_position');
+    assert.equal((await observe({ y: 78 })).reason, 'setup_wrong_position');
+    assert.equal((await observe({ y: 71.9375 })).reason, 'setup_wrong_position');
+    assert.equal((await observe()).reason, 'setup_wait_stable');
+    assert.equal((await observe({ onGround: false })).reason, 'setup_wait_dry_ground');
+    assert.equal((await observe({ touchingWater: true })).reason, 'setup_wait_dry_ground');
+    assert.equal((await observe({ x: 4.7 })).reason, 'setup_wait_stable');
+    assert.equal((await observe()).reason, 'setup_wait_stable');
+    const { active } = await status();
+    assert.equal(active.startedAt, null);
+    assert.deepEqual(active.samples, []);
+    assert.equal(active.absTargetX, undefined);
+    assert.ok(!active.probeIssued);
+    const first = await observe();
+    assert.equal(first.action, type === 'navigate_test' ? 'navigate_to_point' : type);
+    assert.equal(first.serverCommands, undefined);
+    assert.equal((await status()).active.startCheck.reason, 'start_verified');
+    if (type === 'navigate_to_point') {
+      assert.equal((await observe({ x: 6 })).action, 'navigate_to_point');
+      assert.equal((await observe({ x: 9, z: 2 })).reason, 'navigation_arrived');
+    }
+  }
+});
+
+test('the navigation stub rejects stale, replayed and incomplete start evidence', async (t) => {
+  const { arm, observe, status } = await navigationFixture(t);
+  await arm({ setupCommands: [] });
+  assert.equal((await observe({ capturedAtMs: Date.now() - 2000 })).reason, 'setup_wait_fresh_snapshot');
+  assert.equal((await observe({ capturedAtMs: Date.now() + 5000 })).reason, 'setup_wait_fresh_snapshot');
+  assert.equal((await observe({ z: null })).reason, 'setup_invalid_position');
+  assert.equal((await observe({ y: '72' })).reason, 'setup_invalid_position');
+  assert.equal((await observe({ x: undefined })).reason, 'setup_invalid_position');
+  assert.equal((await observe()).reason, 'setup_wait_stable');
+  const { active } = await status();
+  assert.equal((await observe({ capturedAtMs: active.startCheck.capturedAtMs })).reason, 'setup_wait_fresh_snapshot');
+  assert.equal((await observe()).reason, 'setup_wait_stable');
+  assert.equal((await observe()).action, 'navigate_to_point');
+  await arm({ setupCommands: [], expectedStart: { x: 4.05, y: 72, z: -3.5 } });
+  assert.equal((await observe({ x: 3.95 })).reason, 'setup_wrong_position');
+});
+
+test('navigation setup expires without starting or taking a sample, even if snapshots stop', async (t) => {
+  const { arm, observe, status } = await navigationFixture(t);
+  for (const poll of [false, true]) {
+    await arm({ startTimeoutMs: 100 });
+    assert.equal((await observe()).action, 'setup_commands');
+    assert.equal((await observe({ onGround: false })).reason, 'setup_wait_dry_ground');
+    await new Promise((resolve) => setTimeout(resolve, 110));
+    if (poll) assert.equal((await observe()).reason, 'start_timeout');
+    const { active, completed } = await status();
+    assert.equal(active, null);
+    assert.equal(completed.status, 'setup_failed');
+    assert.equal(completed.reason, 'start_timeout');
+    assert.equal(completed.startCheck.reason, 'setup_wait_dry_ground');
+    assert.equal(completed.startedAt, null);
+    assert.deepEqual(completed.samples, []);
+    assert.equal((await observe()).reason, 'no_command');
+  }
+});
+
+test('navigation placement needs a finite start but unrelated setup stays compatible', async (t) => {
+  const { arm, observe } = await navigationFixture(t);
+  for (const placement of ['tp @p 4 72 -4', '/minecraft:teleport @p 4 72 -4',
+    'spreadplayers 4 -4 1 2 false @p', 'execute positioned 4 0 -4 positioned over motion_blocking_no_leaves run tp @p ~ ~ ~']) {
+    const result = await arm({ expectedStart: undefined, setupCommands: [placement] }, 400);
+    assert.match(result.error, /expectedStart/);
+  }
+  for (const expectedStart of [null, { x: 0, z: 0 }, { x: '4', y: 72, z: 0 }]) {
+    await arm({ expectedStart }, 400);
+  }
+  await arm({ startTimeoutMs: -1 }, 400);
+  for (const setupCommands of ['tp @p 4 72 -4', [null], [...Array(24).fill('say test'), 'tp @p 4 72 -4']]) {
+    const result = await arm({ expectedStart: undefined, setupCommands }, 400);
+    assert.match(result.error, /setupCommands/);
+  }
+  await arm({ expectedStart: undefined, setupCommands: ['say testing tp'] });
+  assert.equal((await observe()).action, 'setup_commands');
+  assert.equal((await observe()).reason, 'setup_settle');
+  assert.equal((await observe()).action, 'navigate_to_point');
+  await arm({ expectedStart: undefined, setupCommands: [] });
+  assert.equal((await observe()).action, 'navigate_to_point');
 });
 
 async function availablePort() {

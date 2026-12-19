@@ -23,18 +23,17 @@ so this pair alone can't tell us what caused the failure.
 A separate shaft test caught the problem in the setup itself. The runner
 checked a landing on oak leaves with four walkable neighbors and a path
 to a log, then placed a grass block and teleported the player **seven
-blocks above** that landing. The shaft search couldn't find a safe entrance. The next
-setup found the leftover block, zero walkable neighbors and no route to
-the resource. It stopped before planning. I excluded both attempts from
-shaft diagnosis. None of these Mineflayer runs appear in the Fabric CSV.
+blocks above** that landing. The shaft search couldn't find a safe entrance.
+The next setup found the leftover block, zero walkable neighbors and no
+route to the resource. It stopped before planning. I excluded both attempts
+from shaft diagnosis. None of these Mineflayer runs appear in the Fabric CSV.
 
-The optional `--setup-teleport` in the [advisor runner](../../scripts/advisor-live-plan.js)
-and [iron verifier](../../scripts/iron-tier-verify-live.js) can still place
-a grass block. In later experiments I removed that step and checked
-neighboring terrain at the same height and one block up or down.
-When testing natural terrain, check what the runner changes after preflight.
-Record the settled position, supporting block, adjacent exits and a reachable
-target before counting an attempt. Reset setup changes between runs.
+The [current Mineflayer runners](../../README.md#verified-test-starts)
+leave terrain alone on teleport and check the mission bot after setup.
+The [Fabric navigation stub](../../fabric-client/README.md#checking-a-navigation-trials-starting-position)
+checks the requested feet position before starting a trial. These changes
+apply to new runs only. For natural terrain tests, also check for leftover
+fixture blocks and record whether a route to the resource exists.
 
 ## A different problem in Fabric
 

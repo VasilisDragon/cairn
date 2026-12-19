@@ -79,7 +79,18 @@ export async function run(bot, params = {}, ctx = {}) {
     const prep = await runPreparationSteps(bot, params, ctx, state);
     if (prep?.preempted) return prep;
     if (!prep.ok) return failed(bot, ctx, prep.reason, params, prep.extra);
-    state.phase = 'mine';
+    const crafts = state.ironCraftGoal;
+    if (crafts && hasCraftOutputs(bot, crafts)) {
+      state.finalResult = {
+        ok: true,
+        reason: `requested craft goal met (${crafts.join(', ')}); skipped redundant final ore mining`,
+        skippedFinalMining: true,
+        requestedCrafts: crafts,
+      };
+      state.phase = 'done';
+    } else {
+      state.phase = 'mine';
+    }
   }
 
   if (state.phase === 'mine') {
@@ -166,6 +177,7 @@ function initializeMission(bot, params, normalized) {
       prepResults: [],
       missionStartPosition: compiled.missionStartPosition || null,
       finalCall,
+      ironCraftGoal: ironCraftGoal(finalCall, craftSplit, progression.requiredCraftPlans),
       finalState: {},
       finalResult: null,
       finalDepthPrepCallIndex: compiled.finalDepthCallIndex,
@@ -511,6 +523,21 @@ function adjustFinalMiningCountForPostCrafts(normalized, crafts = [], ores = [])
     }
   }
   return count === normalized.count ? normalized : { ...normalized, count };
+}
+
+// A count that only covers the requested iron crafts can be satisfied in prep.
+// Preserve independent mining, return and post-mining obligations.
+function ironCraftGoal(finalCall, craftSplit, requiredCraftPlans) {
+  const { ores, count } = finalCall.params;
+  if (finalCall.skill !== 'mine_until' || !count || craftSplit.postMiningCrafts.length) return null;
+  if (!ores.every(ore => ore === 'iron_ore' || ore === 'deepslate_iron_ore')) return null;
+  const demand = requiredCraftPlans.reduce((sum, plan) => sum + (plan.requires?.iron_ingot || 0), 0);
+  return count <= demand ? craftSplit.preMiningCrafts : null;
+}
+
+function hasCraftOutputs(bot, crafts) {
+  const inventory = readBotInventoryCounts(bot);
+  return inventory.ok && crafts.every(item => inventory.inventory[item] > 0);
 }
 
 function plannedCall(entry) {

@@ -489,9 +489,29 @@ test('mine_with_progression treats explicit optionalCrafts as required outputs',
   assert.equal(result.ok, true);
   assert.ok(harness.records.some((entry) => callKey(entry) === 'craft:iron_pickaxe:1'));
   assert.ok(harness.records.some((entry) => callKey(entry) === 'equip:iron_pickaxe:hand'));
-  assert.deepEqual(harness.records.slice(-1).map((entry) => callKey(entry)), [
-    'mine_until:iron_ore:3',
-  ]);
+  const ironCalls = harness.records.map(callKey).filter(key => key.startsWith('mine_until:iron_ore:'));
+  assert.deepEqual(ironCalls, ['mine_until:iron_ore:3']);
+  assert.equal(result.finalResult.skippedFinalMining, true);
+  assert.match(result.finalResult.reason, /skipped redundant final ore mining/);
+});
+
+test('mine_with_progression preserves independent mining and return goals after iron crafting', async () => {
+  for (const [params, expected] of [
+    [{ count: 5 }, 'mine_until:iron_ore:5'],
+    [{ durationMs: 5000 }, 'mine_until:iron_ore:5000'],
+    [{ count: 3, returnChest: { x: 3, y: 64, z: 0 } }, 'mine_and_return:iron_ore:3'],
+    [{ count: 3, ores: ['iron_ore', 'coal_ore'] }, 'mine_until:iron_ore,coal_ore:3'],
+  ]) {
+    const harness = makeHarness({});
+    const result = await runMineWithProgression(harness.bot, {
+      ores: ['iron_ore'],
+      optionalCrafts: ['iron_pickaxe'],
+      ...params,
+    }, ctx({ skillRunners: harness.skillRunners }));
+
+    assert.equal(result.ok, true);
+    assert.equal(callKey(harness.records.at(-1)), expected);
+  }
 });
 
 test('mine_with_progression crafts diamond pickaxe after final diamond mining', async () => {

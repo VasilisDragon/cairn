@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashMap;
 import java.util.Map;
@@ -9,7 +10,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.BlockView;
 
 /** Live bounded 3-D voxel perception backed by the client world's current block states. */
-final class WorldVoxelPerception implements GatherWoodLocalEgressPerception {
+final class WorldVoxelPerception implements LocalEgressPerception {
     private final BlockView world;
     private final int minX;
     private final int maxX;

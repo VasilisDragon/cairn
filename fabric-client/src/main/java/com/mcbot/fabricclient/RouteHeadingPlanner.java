@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
@@ -28,7 +29,7 @@ final class RouteHeadingPlanner {
     }
 
     static Plan plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> route,
         int activeIndex,
         double playerX,
@@ -172,7 +173,7 @@ final class RouteHeadingPlanner {
     }
 
     private static String transitionFailure(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell from,
         VoxelCell to
     ) {
@@ -206,7 +207,7 @@ final class RouteHeadingPlanner {
     }
 
     private static boolean wideCorner(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell before,
         VoxelCell corner,
         VoxelCell after
@@ -232,7 +233,7 @@ final class RouteHeadingPlanner {
             && transitionFailure(perception, fourth, after).isEmpty();
     }
 
-    private static boolean safeCell(GatherWoodLocalEgressPerception perception, VoxelCell cell) {
+    private static boolean safeCell(LocalEgressPerception perception, VoxelCell cell) {
         if (perception == null || cell == null
             || !perception.isStandable(cell.x(), cell.y(), cell.z())) {
             return false;

@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import io.github.vasilisdragon.voxel.VoxelPerception;
@@ -239,12 +240,12 @@ final class OpportunityAccessibilityProof {
     }
 
     private static boolean isLiquid(VoxelPerception perception, int x, int y, int z) {
-        return perception instanceof GatherWoodLocalEgressPerception liquid
+        return perception instanceof LocalEgressPerception liquid
             && (liquid.isWater(x, y, z) || liquid.isLava(x, y, z));
     }
 
     private static boolean isLava(VoxelPerception perception, int x, int y, int z) {
-        return perception instanceof GatherWoodLocalEgressPerception liquid
+        return perception instanceof LocalEgressPerception liquid
             && liquid.isLava(x, y, z);
     }
 

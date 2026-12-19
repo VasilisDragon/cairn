@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import io.github.vasilisdragon.voxel.VoxelPerception;
@@ -38,7 +39,7 @@ final class SurfaceReturnRouteSuffixPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> activeRoute,
         int invalidWaypointIndex
     ) {
@@ -52,7 +53,7 @@ final class SurfaceReturnRouteSuffixPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> activeRoute,
         int invalidWaypointIndex,
         Predicate<VoxelCell> protectedBlock
@@ -67,7 +68,7 @@ final class SurfaceReturnRouteSuffixPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> activeRoute,
         int invalidWaypointIndex,
         int maxExpandedCells
@@ -82,7 +83,7 @@ final class SurfaceReturnRouteSuffixPlanner {
     }
 
     private static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> activeRoute,
         int invalidWaypointIndex,
         int maxExpandedCells,
@@ -216,7 +217,7 @@ final class SurfaceReturnRouteSuffixPlanner {
     }
 
     private static Map<VoxelCell, Candidate> candidates(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         List<VoxelCell> route,
         int invalidWaypointIndex,
         VoxelCell source,
@@ -245,14 +246,14 @@ final class SurfaceReturnRouteSuffixPlanner {
     }
 
     static boolean safeCell(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell
     ) {
         return SurfaceReturnTrailGapPlanner.safeCell(perception, cell);
     }
 
     static boolean safeCell(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell,
         Predicate<VoxelCell> protectedBlock
     ) {

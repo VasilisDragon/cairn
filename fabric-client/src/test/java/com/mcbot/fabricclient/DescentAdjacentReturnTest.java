@@ -1,6 +1,7 @@
 package com.mcbot.fabricclient;
 
 import static org.junit.jupiter.api.Assertions.*;
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import java.util.ArrayList;
@@ -113,7 +114,7 @@ class DescentAdjacentReturnTest {
         assertTrue(plan(REACHED,ACTUAL).accepted());
         for (int i=0;i<100;i++) assertFalse(attempts.claim("held"));
     }
-    private static final class World implements GatherWoodLocalEgressPerception {
+    private static final class World implements LocalEgressPerception {
         final Set<VoxelCell> blocked = new HashSet<>(), wet = new HashSet<>(), hazardous = new HashSet<>(), unsupported = new HashSet<>();
         boolean loaded = true;
         public int minX() { return -3; } public int maxX() { return 3; }

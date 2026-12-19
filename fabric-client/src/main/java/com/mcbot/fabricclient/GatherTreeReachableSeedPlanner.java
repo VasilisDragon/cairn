@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayDeque;
@@ -31,7 +32,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach
@@ -48,7 +49,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -66,7 +67,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -84,7 +85,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -103,7 +104,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -121,7 +122,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -140,7 +141,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -159,7 +160,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         Collection<BlockPos> candidateLogs,
         double interactionReach,
@@ -342,7 +343,7 @@ final class GatherTreeReachableSeedPlanner {
             .toList();
     }
 
-    private static boolean safeCell(GatherWoodLocalEgressPerception perception, VoxelCell cell) {
+    private static boolean safeCell(LocalEgressPerception perception, VoxelCell cell) {
         if (!queryable(perception, cell)
             || !perception.isStandable(cell.x(), cell.y(), cell.z())
             || perception.isWater(cell.x(), cell.y() - 1, cell.z())
@@ -366,7 +367,7 @@ final class GatherTreeReachableSeedPlanner {
     }
 
     private static boolean clearTraversalBodyColumn(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell from,
         VoxelCell destination
     ) {
@@ -385,7 +386,7 @@ final class GatherTreeReachableSeedPlanner {
         return true;
     }
 
-    private static boolean queryable(GatherWoodLocalEgressPerception perception, VoxelCell cell) {
+    private static boolean queryable(LocalEgressPerception perception, VoxelCell cell) {
         return perception.inBounds(cell.x(), cell.y() - 1, cell.z())
             && perception.inBounds(cell.x(), cell.y(), cell.z())
             && perception.inBounds(cell.x(), cell.y() + 1, cell.z());

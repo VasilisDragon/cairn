@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelCell;
 
 /**
@@ -40,7 +41,7 @@ final class VillageRoutePlanSelector {
     }
 
     static Selection select(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell start,
         VoxelCell target,
         VillageInteractionStancePlanner.Mode goalMode,

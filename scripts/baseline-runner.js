@@ -22,8 +22,8 @@ export const BASELINE_FLOORS = Object.freeze({
   // These floors pin the complete public port so later removals fail closed.
   rootOfflineTests: 1355,
   fabricBrainTests: 509,
-  // The 38 planner-only cases now run in voxel-pathfinding. Cairn keeps the recording and controller tests.
-  fabricJUnitTests: 1997,
+  // 38 pathfinding and 16 local escape tests now run in voxel-pathfinding.
+  fabricJUnitTests: 1981,
   paperJUnitTests: 16,
   paperPluginJars: 1,
 });

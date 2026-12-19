@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import io.github.vasilisdragon.voxel.VoxelPerception;
@@ -30,7 +31,7 @@ final class SurfaceReturnTrailGapPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell frontier,
         VoxelCell current,
         List<VoxelCell> existingTrail
@@ -39,7 +40,7 @@ final class SurfaceReturnTrailGapPlanner {
     }
 
     static Result plan(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell frontier,
         VoxelCell current,
         List<VoxelCell> existingTrail,
@@ -149,7 +150,7 @@ final class SurfaceReturnTrailGapPlanner {
     }
 
     static boolean safeCell(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell
     ) {
         if (
@@ -208,7 +209,7 @@ final class SurfaceReturnTrailGapPlanner {
     }
 
     private static boolean queryable(
-        GatherWoodLocalEgressPerception perception,
+        LocalEgressPerception perception,
         VoxelCell cell
     ) {
         return perception.inBounds(cell.x(), cell.y() - 1, cell.z())

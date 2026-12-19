@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;

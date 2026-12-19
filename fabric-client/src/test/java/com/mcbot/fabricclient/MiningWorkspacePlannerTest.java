@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -13,7 +14,7 @@ import org.junit.jupiter.api.Test;
 class MiningWorkspacePlannerTest {
     @Test
     void selectsPairedSitesThroughAnInitiallyLateralRoute() {
-        var world = new VoxelAStarTest.TestVoxelWorld(0, 8, 63, 68, 0, 2);
+        var world = new TestVoxelWorld(0, 8, 63, 68, 0, 2);
         world.support(0, 63, 0);
         world.support(0, 63, 1);
         for (int x = 1; x <= 6; x++) {
@@ -38,7 +39,7 @@ class MiningWorkspacePlannerTest {
 
     @Test
     void traversesStepUpAndThreeBlockDescentWithTrueY() {
-        var world = new VoxelAStarTest.TestVoxelWorld(0, 9, 60, 70, 0, 2);
+        var world = new TestVoxelWorld(0, 9, 60, 70, 0, 2);
         world.support(0, 63, 1);
         world.support(1, 64, 1);
         world.support(2, 64, 1);
@@ -121,7 +122,7 @@ class MiningWorkspacePlannerTest {
         assertFalse(MiningWorkspacePlanner.plan(
             world, new VoxelCell(0, 64, 0), unsafe, 4.8D, Set.of()).found());
 
-        var unstandable = new VoxelAStarTest.TestVoxelWorld(0, 2, 63, 68, 0, 0);
+        var unstandable = new TestVoxelWorld(0, 2, 63, 68, 0, 0);
         MiningWorkspacePlanner.Result blocked = MiningWorkspacePlanner.plan(
             unstandable, new VoxelCell(0, 64, 0), List.of(), 4.8D, Set.of());
         assertNull(blocked.plan());
@@ -192,14 +193,14 @@ class MiningWorkspacePlannerTest {
         );
     }
 
-    private static VoxelAStarTest.TestVoxelWorld levelWorld(
+    private static TestVoxelWorld levelWorld(
         int minX,
         int maxX,
         int minZ,
         int maxZ,
         int feetY
     ) {
-        var world = new VoxelAStarTest.TestVoxelWorld(minX, maxX, feetY - 1, feetY + 4, minZ, maxZ);
+        var world = new TestVoxelWorld(minX, maxX, feetY - 1, feetY + 4, minZ, maxZ);
         world.floor(minX, maxX, minZ, maxZ, feetY - 1);
         return world;
     }

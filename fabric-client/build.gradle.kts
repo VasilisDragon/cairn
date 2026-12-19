@@ -10,11 +10,29 @@ base {
     archivesName.set(property("archives_base_name") as String)
 }
 
+repositories {
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = "voxelPathfinding"
+                url = uri("https://github.com/VasilisDragon/voxel-pathfinding/releases/download")
+                patternLayout { artifact("v[revision]/[artifact]-[revision](-[classifier]).[ext]") }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule("io.github.vasilisdragon", "voxel-pathfinding") }
+    }
+}
+
 dependencies {
     minecraft("com.mojang:minecraft:${property("minecraft_version")}")
     mappings("net.fabricmc:yarn:${property("yarn_mappings")}:v2")
     modImplementation("net.fabricmc:fabric-loader:${property("loader_version")}")
     modImplementation("net.fabricmc.fabric-api:fabric-api:${property("fabric_version")}")
+
+    val voxelPlanner = "io.github.vasilisdragon:voxel-pathfinding:0.2.0"
+    implementation(voxelPlanner)
+    include(voxelPlanner)
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
     testImplementation("net.fabricmc:fabric-loader-junit:${property("loader_version")}")

@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelPerception;
+
 interface GatherWoodLocalEgressPerception extends VoxelPerception {
     boolean isWater(int x, int y, int z);
 

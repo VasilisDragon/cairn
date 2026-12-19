@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.Locale;
 import net.minecraft.world.BlockView;
 import org.slf4j.Logger;

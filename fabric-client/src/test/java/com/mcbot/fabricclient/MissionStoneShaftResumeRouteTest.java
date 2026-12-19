@@ -2,6 +2,7 @@ package com.mcbot.fabricclient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.lang.reflect.Method;
 import java.util.List;
 import org.junit.jupiter.api.Test;

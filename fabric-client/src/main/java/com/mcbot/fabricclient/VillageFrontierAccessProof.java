@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Objects;

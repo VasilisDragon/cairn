@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.Arrays;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.input.Input;

@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
+
 /** Pure village-route movement projection layered over the committed voxel motor. */
 final class VillageRouteMovementPolicy {
     record Output(boolean forward, boolean jump, boolean sprintRequested,

@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.CollectTarget3DPlanner;
+import io.github.vasilisdragon.voxel.VoxelCell;
+import io.github.vasilisdragon.voxel.VoxelPerception;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -15,7 +18,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void beginsOnlyFromASettledOwnedDropAndKeepsEveryRouteCellOnThePlane() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 8, 0, 2);
+        TestVoxelWorld world = floorWorld(0, 8, 0, 2);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         OwnedDropTracker tracker = settledTracker(
             new OwnedDropTracker.Position(5.5D, PLANE_Y, 2.5D));
@@ -57,7 +60,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void rejectsOffPlaneStartsAndRoutesThatNeedAVerticalMove() {
-        VoxelAStarTest.TestVoxelWorld world = new VoxelAStarTest.TestVoxelWorld(0, 3, 12, 17, 0, 0);
+        TestVoxelWorld world = new TestVoxelWorld(0, 3, 12, 17, 0, 0);
         world.support(0, PLANE_Y - 1, 0);
         world.support(1, PLANE_Y, 0);
         world.support(2, PLANE_Y, 0);
@@ -92,7 +95,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void finalVoxelRequiresExactPickupEnvelopeAndUsesBoundedCellLocalContact() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 0, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 0, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         // Mirrors the W46 marginal route-length-one geometry: the shared voxel envelope admits
@@ -151,7 +154,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void plannerRejectsAHeightThatTheExactPickupEnvelopeCannotIntersect() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 0, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 0, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         OwnedDropTracker.Position belowEnvelope = new OwnedDropTracker.Position(
             0.5D, PLANE_Y - 1.0D, 0.5D);
@@ -175,7 +178,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void plannerAdmitsAReachableDropTwoBlocksAboveTheFrozenPlane() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         OwnedDropTracker.Position elevated = new OwnedDropTracker.Position(
             3.2D, PLANE_Y + 2.0D, 0.5D);
@@ -202,7 +205,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void purePreBreakAdmissionRejectsAnIsolatedPickupCavityUntilThePlaneCorridorIsOpen() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         OwnedDropTracker.Position expectedDrop = new OwnedDropTracker.Position(
             3.5D, PLANE_Y + 2.0D, 0.5D);
@@ -246,7 +249,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void settledSameCellDriftRefreshesContactWithoutSpendingAReplan() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 0, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 0, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position initial = new OwnedDropTracker.Position(0.5D, PLANE_Y, 0.5D);
@@ -277,7 +280,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void adjacentHazardExcludesAStandablePickupCorridor() {
-        VoxelAStarTest.TestVoxelWorld world = new VoxelAStarTest.TestVoxelWorld(
+        TestVoxelWorld world = new TestVoxelWorld(
             0, 4, PLANE_Y - 1, PLANE_Y + 1, 0, 1);
         world.floor(0, 4, 0, 0, PLANE_Y - 1);
         world.hazard(2, PLANE_Y - 1, 1);
@@ -299,7 +302,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void hazardIntroducedAfterPlanningInvalidatesTheActiveWaypoint() {
-        VoxelAStarTest.TestVoxelWorld world = new VoxelAStarTest.TestVoxelWorld(
+        TestVoxelWorld world = new TestVoxelWorld(
             0, 4, PLANE_Y - 1, PLANE_Y + 1, 0, 1);
         world.floor(0, 4, 0, 0, PLANE_Y - 1);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
@@ -317,7 +320,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void overlongPreferredPickupFallsBackToACapCompliantCandidate() {
-        VoxelAStarTest.TestVoxelWorld world = new VoxelAStarTest.TestVoxelWorld(
+        TestVoxelWorld world = new TestVoxelWorld(
             0, 6, PLANE_Y - 1, PLANE_Y + 1, -5, 1);
         // Long corridor to the exact item column: 18 route cells.
         for (int z = 0; z >= -5; z--) {
@@ -355,7 +358,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void cursorAdvancesMonotonicallyAndResynchronizesOnlyForward() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 12, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 12, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(10.5D, PLANE_Y, 0.5D);
@@ -389,7 +392,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void exactFourSecondNoProgressBoundaryRejectsTheTraversal() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(4.5D, PLANE_Y, 0.5D);
@@ -410,7 +413,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void oneDisplacedItemReplanSplicesTheConsumedPrefixAndSecondMovementRejects() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 8, 0, 4);
+        TestVoxelWorld world = floorWorld(0, 8, 0, 4);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position initial = new OwnedDropTracker.Position(6.5D, PLANE_Y, 0.5D);
@@ -443,7 +446,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void trackerRouteAttemptsAndControllerComputationsStayAligned() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 8, 0, 3);
+        TestVoxelWorld world = floorWorld(0, 8, 0, 3);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         OwnedDropTracker tracker = settledTracker(
             new OwnedDropTracker.Position(6.5D, PLANE_Y, 0.5D));
@@ -482,7 +485,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void uuidReplacementRequiresOneExplicitAuthoritativeReacquisition() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 6, 0, 1);
+        TestVoxelWorld world = floorWorld(0, 6, 0, 1);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID original = UUID.randomUUID();
         UUID replacement = UUID.randomUUID();
@@ -513,7 +516,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void displacementCannotTurnAnEarlierCellRevisitIntoCursorRegression() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 8, 0, 3);
+        TestVoxelWorld world = floorWorld(0, 8, 0, 3);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position initial = new OwnedDropTracker.Position(6.5D, PLANE_Y, 0.5D);
@@ -536,7 +539,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void inventoryGainReversesTheConsumedRouteAndStopsAtPickupAndResume() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(4.5D, PLANE_Y, 0.5D);
@@ -569,7 +572,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void authoritativeInventoryGainStartsReturnWhenPickedUpEntityDisappearsSameTick() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         VoxelCell pickup = new VoxelCell(4, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
@@ -596,7 +599,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void completionTickRequiresExactGroundedValidResumeGeometry() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 3, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 3, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(3.5D, PLANE_Y, 0.5D);
@@ -627,7 +630,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void earlyAutomaticPickupReturnsOnlyAcrossTheConsumedPrefix() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 6, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 6, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(6.5D, PLANE_Y, 0.5D);
@@ -647,7 +650,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void confirmedPickupCannotWaitForeverForAnInvalidReturnStart() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 5, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 5, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(5.5D, PLANE_Y, 0.5D);
@@ -671,7 +674,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void clearRemovesRouteIdentityAndReacquisitionAuthority() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(4.5D, PLANE_Y, 0.5D);
@@ -692,7 +695,7 @@ class IronOwnedDropPlaneControllerTest {
 
     @Test
     void disappearanceAndCollectionDeadlineFailClosedWithoutGenericRecovery() {
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 4, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 4, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         UUID id = UUID.randomUUID();
         OwnedDropTracker.Position drop = new OwnedDropTracker.Position(4.5D, PLANE_Y, 0.5D);
@@ -728,7 +731,7 @@ class IronOwnedDropPlaneControllerTest {
         assertEquals(8, IronOwnedDropPlaneController.MAX_FORWARD_RESYNC_CELLS);
         assertEquals(4_000L, IronOwnedDropPlaneController.STALL_TIMEOUT_MS);
 
-        VoxelAStarTest.TestVoxelWorld world = floorWorld(0, 30, 0, 0);
+        TestVoxelWorld world = floorWorld(0, 30, 0, 0);
         VoxelCell resume = new VoxelCell(0, PLANE_Y, 0);
         IronOwnedDropPlaneController.StartResult bounded = new IronOwnedDropPlaneController().begin(
             world,
@@ -806,13 +809,13 @@ class IronOwnedDropPlaneControllerTest {
         );
     }
 
-    private static VoxelAStarTest.TestVoxelWorld floorWorld(
+    private static TestVoxelWorld floorWorld(
         int minX,
         int maxX,
         int minZ,
         int maxZ
     ) {
-        VoxelAStarTest.TestVoxelWorld world = new VoxelAStarTest.TestVoxelWorld(
+        TestVoxelWorld world = new TestVoxelWorld(
             minX,
             maxX,
             PLANE_Y - 1,

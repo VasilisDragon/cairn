@@ -191,8 +191,10 @@ on the integrated-server thread before each command executes.
 
 ## Try the planners offline
 
-For the 3D planner on its own, see [voxel-pathfinding](https://github.com/VasilisDragon/voxel-pathfinding).
-It has a Java 21 example that routes around a low ceiling using just the library JAR.
+The Fabric client uses [voxel-pathfinding 0.2.0](https://github.com/VasilisDragon/voxel-pathfinding/releases/tag/v0.2.0).
+Gradle downloads the pinned JAR, checks its SHA-256 and bundles it in the mod.
+The [Java 21 example](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.2.0/examples/FindPath.java)
+shows how to check a single step and route around a low ceiling.
 
 Run these from `fabric-client/` without starting the client. The Java tests
 need the Gradle dependencies available locally or a connection to fetch them.
@@ -200,8 +202,8 @@ need the Gradle dependencies available locally or a connection to fetch them.
 * **3D navigation.** [Two recorded pickups](src/test/java/com/mcbot/fabricclient/Nav3DCollectCorpusTest.java)
   ask whether a player can reach a dropped item by walking, stepping or dropping.
   One route ends below the player's starting height. The other has no reachable
-  pickup cell. Follow the search from [voxel observations](src/main/java/com/mcbot/fabricclient/VoxelPerception.java)
-  to [A*](src/main/java/com/mcbot/fabricclient/VoxelAStar.java). The path
+  pickup cell. Follow the search from [world observations](src/main/java/com/mcbot/fabricclient/WorldVoxelPerception.java)
+  to [A*](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.2.0/src/main/java/io/github/vasilisdragon/voxel/VoxelAStar.java). The path
   overlay draws the route at one height, so use the recorded
   coordinates to inspect vertical changes.
 * **Camera, movement and interaction.** The controllers decide where to look,

@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.CollectTarget3DPlanner;
+import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
+
 final class MiningWorkspaceDepthPolicy {
     static final int MAX_TARGET_Y = 16;
     static final int LOWER_TOLERANCE = 3;

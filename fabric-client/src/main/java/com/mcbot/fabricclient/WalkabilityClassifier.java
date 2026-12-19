@@ -1,10 +1,12 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelAStar;
+
 /** Pure walkability rules shared by live block sampling and offline tests. */
 public final class WalkabilityClassifier {
     public static final int MAX_AUTO_STEP_UP = 1;
     public static final int MAX_AUTO_STEP_DOWN = 1;
-    public static final int MAX_SAFE_DROP = 3;
+    public static final int MAX_SAFE_DROP = VoxelAStar.MAX_SAFE_DROP;
 
     private WalkabilityClassifier() {
     }

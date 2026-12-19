@@ -55,7 +55,7 @@ Even when the answer is yes, check the space the player moves through.
 In a two-column synthetic world with solid blocks only at `(0,0,0)`,
 `(1,-1,0)` and `(1,2,0)`, the original search allowed a drop from
 `(0,1,0)` to `(1,0,0)`. Both endpoints have headroom, but the player's
-head would hit the overhang on entry. [VoxelAStar](../../fabric-client/src/main/java/com/mcbot/fabricclient/VoxelAStar.java)
+head would hit the overhang on entry. [VoxelAStar](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.2.0/src/main/java/io/github/vasilisdragon/voxel/VoxelAStar.java)
 now checks the whole fall and the extra head space needed to step back up.
-The [regression tests](../../fabric-client/src/test/java/com/mcbot/fabricclient/VoxelAStarTest.java)
+The [regression tests](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.2.0/src/test/java/io/github/vasilisdragon/voxel/VoxelAStarTest.java)
 cover both directions and a hazard above a deeper landing.

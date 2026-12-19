@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.VoxelCell;
+
 /** Pure committed launch/airborne/landing state for one frozen descent safe-fall package. */
 final class DescentSafeFallController {
     static final long ALIGN_TIMEOUT_MS = 2_000L;

@@ -17,7 +17,8 @@ import java.util.UUID;
 final class GatherTreeOwnedDropSideRouteCommitmentState {
     static final long ROUTE_STALL_MS = 4_000L;
     static final long COLLECTION_DEADLINE_MS = 8_000L;
-    static final long ENDPOINT_CONFIRMATION_MS = OwnedDropTraversal.PICKUP_CONFIRMATION_GRACE_MS;
+    // Preserve the recorded pickup grace period in this JDK-only experiment.
+    static final long ENDPOINT_CONFIRMATION_MS = 300L;
     static final int MAX_FORWARD_RESYNC_CELLS = 8;
     static final int REQUIRED_ENDPOINT_POLLS = 2;
     static final double PRECISE_PROGRESS_BLOCKS = 0.05D;

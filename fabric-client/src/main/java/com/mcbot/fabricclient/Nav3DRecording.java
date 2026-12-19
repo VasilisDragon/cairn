@@ -1,5 +1,10 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.CollectTarget3DPlanner;
+import io.github.vasilisdragon.voxel.Nav3DRouteDiagnostic;
+import io.github.vasilisdragon.voxel.VoxelAStar;
+import io.github.vasilisdragon.voxel.VoxelCell;
+import io.github.vasilisdragon.voxel.VoxelPerception;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.nio.file.Files;

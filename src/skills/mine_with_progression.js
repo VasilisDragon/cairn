@@ -30,7 +30,7 @@ const BOOTSTRAP_WOOD_MAX_Y_DELTA = 2;
 const SHALLOW_COBBLESTONE_SHAFT_DELTA = 3;
 const SHALLOW_COBBLESTONE_MAX_DEPTH = 8;
 const SHALLOW_COBBLESTONE_HAZARD_SCAN_DEPTH = 2;
-const SHALLOW_COBBLESTONE_SHAFT_DIRECTION = 'west';
+const SHAFT_DIRECTIONS = Object.freeze(['west', 'north', 'south', 'east']);
 const BOOTSTRAP_CRAFTING_TABLE_PAD = Object.freeze({ dx: -3, dz: 3 });
 const WORKSTATION_PLACEMENT_SEARCH_RADIUS = 4;
 const WORKSTATION_PLACEMENT_VERTICAL_RADIUS = 2;
@@ -39,8 +39,6 @@ const WORKSTATION_START_PROTECTION_RADIUS = 1;
 const RETURN_TO_START_RANGE = 0.75;
 const DIAMOND_SHAFT_TARGET_Y = -58;
 const DIAMOND_SHAFT_MAX_DEPTH_PAD = 8;
-const DIAMOND_SHAFT_DIRECTION = 'west';
-const DIAMOND_SHAFT_DIRECTIONS = Object.freeze(['west', 'north', 'south', 'east']);
 const DIAMOND_SHAFT_STOP_TARGETS = Object.freeze(['diamond_ore', 'deepslate_diamond_ore']);
 const FINAL_ORE_PRIMARY_DROPS = Object.freeze({
   diamond_ore: 'diamond',
@@ -203,7 +201,7 @@ async function runPreparationSteps(bot, params, ctx, state) {
     if (result?.preempted) return result;
     state.prepResults[index] = compactResult(result);
     if (!result?.ok) {
-      if (maybeRotateFinalDepthShaftAfterRecoverableFailure(state, index, call, result)) {
+      if (maybeRotateShaftAfterRecoverableFailure(state, index, call, result)) {
         continue;
       }
       return {
@@ -587,7 +585,7 @@ function compileShallowCobblestoneShaftCall(mission = {}) {
       targetY: y - SHALLOW_COBBLESTONE_SHAFT_DELTA,
       maxDepth: SHALLOW_COBBLESTONE_MAX_DEPTH,
       hazardScanDepth: SHALLOW_COBBLESTONE_HAZARD_SCAN_DEPTH,
-      direction: SHALLOW_COBBLESTONE_SHAFT_DIRECTION,
+      direction: SHAFT_DIRECTIONS[0],
     },
   };
 }
@@ -604,18 +602,22 @@ function compileFinalOreDepthShaftCall(mission = {}) {
     params: {
       targetY: DIAMOND_SHAFT_TARGET_Y,
       maxDepth: depth,
-      direction: DIAMOND_SHAFT_DIRECTIONS[0] || DIAMOND_SHAFT_DIRECTION,
+      direction: SHAFT_DIRECTIONS[0],
       stopOnExposedBlock: DIAMOND_SHAFT_STOP_TARGETS,
     },
   };
 }
 
-function maybeRotateFinalDepthShaftAfterRecoverableFailure(state, index, call, result) {
-  if (!isFinalDepthShaftCall(state, index, call)) return false;
-  if (!isRecoverableFinalDepthShaftFailure(result)) return false;
+function maybeRotateShaftAfterRecoverableFailure(state, index, call, result) {
+  const shallow = isShallowCobblestoneShaftCall(state, call);
+  if (!shallow && !isFinalDepthShaftCall(state, index, call)) return false;
+  if (!isRecoverableShaftFailure(result)) return false;
 
-  const currentDirection = call.params.direction || DIAMOND_SHAFT_DIRECTION;
-  const attempts = state.finalDepthShaftAttempts || (state.finalDepthShaftAttempts = []);
+  const currentDirection = call.params.direction || SHAFT_DIRECTIONS[0];
+  const stepState = state.prepStepStates[index];
+  const attempts = shallow
+    ? (stepState.shallowCobblestoneShaftAttempts ||= [])
+    : (state.finalDepthShaftAttempts ||= []);
   if (!attempts.some((entry) => entry.direction === currentDirection)) {
     attempts.push({
       direction: currentDirection,
@@ -629,20 +631,27 @@ function maybeRotateFinalDepthShaftAfterRecoverableFailure(state, index, call, r
   }
 
   const tried = new Set(attempts.map((entry) => entry.direction));
-  const nextDirection = DIAMOND_SHAFT_DIRECTIONS.find((direction) => !tried.has(direction));
+  const nextDirection = SHAFT_DIRECTIONS.find((direction) => !tried.has(direction));
   if (!nextDirection) return false;
 
   call.params.direction = nextDirection;
-  const stepState = state.prepStepStates[index] || (state.prepStepStates[index] = {});
+  // The pending dig belongs to the rejected direction. Keep the trail back out.
   stepState.currentStep = null;
   stepState.phase = 'digHead';
-  stepState.finalDepthShaftRecovery = {
+  stepState[shallow ? 'shallowCobblestoneShaftRecovery' : 'finalDepthShaftRecovery'] = {
     fromDirection: currentDirection,
     toDirection: nextDirection,
     reason: result.reason || 'unknown shaft failure',
     attempts: attempts.length,
   };
   return true;
+}
+
+function isShallowCobblestoneShaftCall(state, call) {
+  return call?.skill === 'excavate_shaft'
+    && call.params?.targetY === state.missionStartPosition?.y - SHALLOW_COBBLESTONE_SHAFT_DELTA
+    && call.params.maxDepth === SHALLOW_COBBLESTONE_MAX_DEPTH
+    && call.params.hazardScanDepth === SHALLOW_COBBLESTONE_HAZARD_SCAN_DEPTH;
 }
 
 function isFinalDepthShaftCall(state, index, call) {
@@ -652,7 +661,7 @@ function isFinalDepthShaftCall(state, index, call) {
     && Array.isArray(call.params?.stopOnExposedBlock);
 }
 
-function isRecoverableFinalDepthShaftFailure(result) {
+function isRecoverableShaftFailure(result) {
   if (!result || result.ok !== false) return false;
   if (result.hazardClass) return true;
   if (result.code === 'no_safe_shaft_start_within_radius') return true;
@@ -863,6 +872,8 @@ function preparationSummary(state) {
     postMiningCompleted: state.postStepIndex || 0,
     postMiningTotal: (state.postCalls || []).length,
     postMiningResults: (state.postResults || []).filter(Boolean),
+    shallowCobblestoneShaftAttempts: Object.values(state.prepStepStates || {})
+      .flatMap(step => step.shallowCobblestoneShaftAttempts || []),
     finalDepthShaftAttempts: state.finalDepthShaftAttempts || [],
     progression: state.progression || null,
   };

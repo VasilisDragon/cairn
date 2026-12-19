@@ -302,7 +302,7 @@ test('collect reports no progress when a broken block yields no inventory delta'
   assert.equal(callCtx.callState.excluded.has(posKey(target)), true);
 });
 
-test('collect fast-dig nudges toward nearby drops before reporting no progress', async () => {
+async function collectFastDigDrop(dropPosition) {
   const target = pos(1, 64, 0);
   const blocks = new Map([[posKey(target), target]]);
   let diamondCount = 0;
@@ -336,7 +336,7 @@ test('collect fast-dig nudges toward nearby drops before reporting no progress',
         id: 17,
         name: 'item',
         displayName: 'Item',
-        position: pos(1.9, 64, 0.4),
+        position: dropPosition,
       };
     },
     lookAt: async () => {},
@@ -348,9 +348,11 @@ test('collect fast-dig nudges toward nearby drops before reporting no progress',
       }
     },
     collectBlock: {
-      collect: async () => {
+      collect: async (drop) => {
         collectBlockCalls += 1;
-        throw new Error('collectBlock fallback should not run after local pickup');
+        assert.equal(drop, bot.entities[17]);
+        delete bot.entities[17];
+        diamondCount = 1;
       },
     },
   });
@@ -368,8 +370,22 @@ test('collect fast-dig nudges toward nearby drops before reporting no progress',
   assert.equal(result.ok, true);
   assert.equal(result.reason, 'collected 1 diamond_ore');
   assert.equal(diamondCount, 1);
+  return { collectBlockCalls, forwardCalls };
+}
+
+test('collect fast-dig nudges toward nearby drops before reporting no progress', async () => {
+  const { collectBlockCalls, forwardCalls } = await collectFastDigDrop(pos(1.9, 64, 0.4));
   assert.equal(collectBlockCalls, 0);
   assert.equal(forwardCalls > 0, true);
+});
+
+test('collect routes to a fallen or distant fast-dig drop without stepping forward first', async () => {
+  // Exercise the vertical and distance thresholds independently.
+  for (const drop of [pos(1.9, 63, 0.4), pos(5, 64, 0.4)]) {
+    const { collectBlockCalls, forwardCalls } = await collectFastDigDrop(drop);
+    assert.equal(collectBlockCalls, 1);
+    assert.equal(forwardCalls, 0);
+  }
 });
 
 test('collect fast-dig waits briefly for delayed dropped item entities', async () => {
@@ -509,6 +525,73 @@ test('collect retries nearby dropped items after collectBlock completes without 
   assert.equal(diamondCount, 1);
   assert.equal(collectBlockCalls, 1);
   assert.equal(forwardCalls > 0, true);
+});
+
+function makeLogCollectionBot(logs) {
+  const blocks = new Map(logs.map((p) => [posKey(p), p]));
+  const bot = makeBot({
+    entity: { isInWater: false, onGround: true, position: pos(0, 64, 0) },
+    inventory: {
+      items: () => [{ name: 'oak_log', count: logs.length - blocks.size }],
+    },
+    findBlocks: () => [...blocks.values()],
+    blockAt: (p) => blocks.has(posKey(p))
+      ? { name: 'oak_log', type: TEST_REGISTRY.blocksByName.oak_log.id, position: blocks.get(posKey(p)) }
+      : null,
+    lookAt: async () => {},
+    setControlState() {},
+  });
+  return { bot, blocks };
+}
+
+test('collect moves on after no-breaks only when the tree has yielded nothing', async () => {
+  const firstTree = [pos(4, 64, 0), pos(4, 65, 0), pos(4, 66, 0)];
+  const other = pos(10, 64, 0);
+  for (const [limit, count, expected] of [
+    [undefined, 1, [firstTree[0], other]],
+    [2, 1, [firstTree[0], firstTree[1], other]],
+    [undefined, 2, firstTree],
+  ]) {
+    const { bot, blocks } = makeLogCollectionBot([...firstTree, other]);
+    const attempts = [];
+    bot.collectBlock = {
+      collect: async (block) => {
+        attempts.push(posKey(block.position));
+        const reachable = count === 1 ? block.position.x === 10 : block.position.y !== 65;
+        if (reachable) blocks.delete(posKey(block.position));
+      },
+    };
+    const result = await runCollect(bot, {
+      block: 'oak_log', count, maxDistance: 16, treeClusterCleanupMultiplier: 1,
+      treeClusterNoBreakBeforeProgressLimit: limit,
+    }, ctx());
+    assert.equal(result.ok, true, result.reason);
+    assert.deepEqual(attempts, expected.map(posKey));
+  }
+});
+
+test('collect excludes an unreachable log after pathing and digs the next one', async () => {
+  const bad = pos(4, 64, 0);
+  const good = pos(6, 64, 0);
+  const { bot, blocks } = makeLogCollectionBot([bad, good]);
+  bot.canDigBlock = (block) => posKey(block.position) !== posKey(bad);
+  bot.pathfinder = { goto: async (goal) => { bot.entity.position = pos(goal.x, goal.y, goal.z); } };
+  bot.dig = async (block) => {
+    assert.equal(posKey(block.position), posKey(good));
+    blocks.delete(posKey(block.position));
+  };
+  bot.collectBlock = {
+    movements: {},
+    collect: async () => assert.fail('undiggable logs must not fall back to collectBlock'),
+  };
+  const callCtx = ctx();
+  const { value, records } = await captureStdoutRecords(() => runCollect(bot, {
+    block: 'oak_log', count: 1, maxDistance: 16, finishTree: false,
+  }, callCtx));
+  assert.equal(value.ok, true, value.reason);
+  assert.equal(callCtx.callState.excluded.has(posKey(bad)), true);
+  assert.equal(records.some((r) => r.evt === 'collect.no-break'), false);
+  assert.deepEqual([...blocks.keys()], [posKey(bad)]);
 });
 
 test('collect reports synchronous collectBlock failures through skill result', async () => {

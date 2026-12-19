@@ -26,7 +26,15 @@ import {
 } from '../state/world_action_authorization.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
 import { recoverToSurface } from '../runtime/recover_to_surface.js';
-import { applyHazardMovementPolicy, applyWorldModelMovementPolicy, awaitCollectBlock, pathingFailureReason, posKey, worldModelFromContext } from './_pathing.js';
+import {
+  applyHazardMovementPolicy,
+  applyWorldModelMovementPolicy,
+  awaitCollectBlock,
+  isTreeLogBlock,
+  pathingFailureReason,
+  posKey,
+  worldModelFromContext,
+} from './_pathing.js';
 import { acquirePathfinder, releasePathfinder } from './_ownership.js';
 import { nudgeTowardItemEntity } from './item_pickup.js';
 
@@ -60,6 +68,9 @@ const FAST_DIG_DROP_APPEAR_POLL_MS = 50;
 const FAST_DIG_DROP_NUDGE_MS = 1200;
 const FAST_DIG_DROP_NUDGE_INTERVAL_MS = 100;
 const FAST_DIG_DROP_CLOSE_DISTANCE = 0.35;
+const FAST_DIG_DROP_DIRECT_PATH_BOT_DISTANCE = 3.5;
+const FAST_DIG_DROP_DIRECT_PATH_VERTICAL_GAP = 1.5;
+const FAST_DIG_DROP_FALLBACK_TIMEOUT_MS = 2000;
 const COLLECT_BLOCK_DROP_APPEAR_MS = 3000;
 const COLLECT_BLOCK_DROP_NUDGE_MS = 3500;
 const COLLECT_BLOCK_DROP_FALLBACK_TIMEOUT_MS = 5000;
@@ -472,18 +483,20 @@ export async function run(bot, params, ctx) {
       continue;
     }
 
-    if (outcome.kind === 'targetTimeout') {
+    if (outcome.kind === 'targetTimeout' || outcome.kind === 'manualDigUnreachable') {
       const reason = pathingFailureReason(outcome);
-      const recovery = await maybeRecoverToSurfaceAfterCollectFailure(bot, ctx, outcome, {
-        trigger: 'target-timeout',
-        pathing: reason,
-      });
-      if (recovery?.preempted) {
-        return { preempted: true, reason: recovery.reason || 'reactive preempt during collect recovery', state: buildSnapshot(bot, ctx) };
+      if (outcome.kind === 'targetTimeout') {
+        const recovery = await maybeRecoverToSurfaceAfterCollectFailure(bot, ctx, outcome, {
+          trigger: 'target-timeout',
+          pathing: reason,
+        });
+        if (recovery?.preempted) {
+          return { preempted: true, reason: recovery.reason || 'reactive preempt during collect recovery', state: buildSnapshot(bot, ctx) };
+        }
       }
       log.executor.warn('collect.exclude-target', {
         pos: s.currentTarget,
-        reason: 'target-timeout',
+        reason: outcome.kind === 'targetTimeout' ? 'target-timeout' : 'manual-dig-unreachable',
         pathing: reason,
       });
       s.excluded.add(posKey(s.currentTarget));
@@ -523,7 +536,7 @@ export async function run(bot, params, ctx) {
       if (s.activeLogCluster) s.activeLogCluster.keys.delete(posKey(s.currentTarget));
       s.currentTarget = null;
       s.interruptsOnCurrent = 0;
-      if (maybeAbandonUnproductiveLogCluster(s, params, 'no-break')) continue;
+      if (maybeAbandonUnproductiveLogCluster(s, params)) continue;
       if (maybeFinishSatisfiedLogCleanup(s, goal, params, 'no-break')) break;
       continue;
     }
@@ -613,7 +626,10 @@ export async function run(bot, params, ctx) {
     if (delta > 0) {
       s.collectedSoFar += delta;
       s.lastCollectedTarget = toVec3(s.currentTarget);
-      if (s.activeLogCluster) s.activeLogCluster.keys.delete(posKey(s.currentTarget));
+      if (s.activeLogCluster) {
+        s.activeLogCluster.keys.delete(posKey(s.currentTarget));
+        s.activeLogCluster.hasPickup = true;
+      }
       s.currentTarget = null;
       s.interruptsOnCurrent = 0;
     } else {
@@ -779,10 +795,6 @@ function dropSourceScore(block, itemName) {
   return score;
 }
 
-function isTreeLogBlock(blockName) {
-  return /(?:^|_)(log|stem|hyphae)$/.test(String(blockName || ''));
-}
-
 function discoverLogCluster(bot, blockName, anchor, opts = {}) {
   const maxBlocks = opts.maxBlocks ?? LOG_CLUSTER_MAX_BLOCKS;
   const maxRadius = opts.maxRadius ?? LOG_CLUSTER_MAX_RADIUS;
@@ -890,6 +902,26 @@ function maybeFinishSatisfiedLogCleanup(s, goal, params = {}, failureReason = 't
     reason: failureReason,
   });
   finishLogCluster(s, 'cleanup-blocked-after-goal');
+  return true;
+}
+
+function maybeAbandonUnproductiveLogCluster(s, params) {
+  const cluster = s.activeLogCluster;
+  // Keep finishing a productive tree. Before the first pickup, a failed
+  // break can otherwise send the bot to every log in the same canopy.
+  if (!cluster || cluster.hasPickup) return false;
+  cluster.noBreaks = (cluster.noBreaks ?? 0) + 1;
+  const limit = positiveFiniteNumber(params.treeClusterNoBreakBeforeProgressLimit
+    ?? config.executor?.collectTreeClusterNoBreakBeforeProgressLimit) ?? 1;
+  if (cluster.noBreaks < limit) return false;
+  for (const key of cluster.keys) s.excluded.add(key);
+  log.executor.warn('collect.tree.unproductive-abandoned', {
+    block: cluster.block,
+    anchor: cluster.anchor,
+    failures: cluster.noBreaks,
+    excludedRemaining: cluster.keys.size,
+  });
+  finishLogCluster(s, 'unproductive-before-progress');
   return true;
 }
 
@@ -1392,12 +1424,18 @@ async function waitForInventoryDelta(bot, names, baseline, maxMs, signal) {
   return current;
 }
 
+function needsRoutedPickup(bot, target, drop) {
+  const position = drop?.position;
+  if (!position) return false;
+  return target.y + 0.5 - position.y >= FAST_DIG_DROP_DIRECT_PATH_VERTICAL_GAP
+    || (bot.entity?.position && distance(bot.entity.position, position) >= FAST_DIG_DROP_DIRECT_PATH_BOT_DISTANCE);
+}
+
 async function collectNearbyDropAfterDig(bot, targetPosition, ctx, opts = {}) {
   const isComplete = inventoryExceededBaselinePredicate(bot, opts.progressItems, opts.haveBefore);
   const isFastDig = opts.mode === 'fastDig';
   const appearMs = isFastDig ? FAST_DIG_DROP_APPEAR_MS : COLLECT_BLOCK_DROP_APPEAR_MS;
   const nudgeMs = isFastDig ? FAST_DIG_DROP_NUDGE_MS : COLLECT_BLOCK_DROP_NUDGE_MS;
-  const fallbackTimeoutMs = isFastDig ? 2000 : COLLECT_BLOCK_DROP_FALLBACK_TIMEOUT_MS;
   const found = await waitForNearbyDroppedItemEntity(bot, targetPosition, ctx.signal, {
     radius: FAST_DIG_DROP_SEARCH_RADIUS,
     maxMs: appearMs,
@@ -1409,14 +1447,21 @@ async function collectNearbyDropAfterDig(bot, targetPosition, ctx, opts = {}) {
   const entity = found.entity;
   if (!entity) return { ok: false, reason: 'no nearby dropped item entity', waitedMs: found.waitedMs };
 
-  const local = await nudgeTowardItemEntity(bot, () => nearestDroppedItemEntity(bot, targetPosition, FAST_DIG_DROP_SEARCH_RADIUS), ctx, {
-    maxMs: nudgeMs,
-    intervalMs: FAST_DIG_DROP_NUDGE_INTERVAL_MS,
-    closeDistance: FAST_DIG_DROP_CLOSE_DISTANCE,
-    isComplete,
-  });
+  // A drop can fall from a canopy. Don't step forward off the source
+  // block when the item already needs a route.
+  const local = isFastDig && needsRoutedPickup(bot, targetPosition, entity)
+    ? { ok: false, skipped: true, reason: 'drop requires routed pickup' }
+    : await nudgeTowardItemEntity(bot, () => nearestDroppedItemEntity(bot, targetPosition, FAST_DIG_DROP_SEARCH_RADIUS), ctx, {
+        maxMs: nudgeMs,
+        intervalMs: FAST_DIG_DROP_NUDGE_INTERVAL_MS,
+        closeDistance: FAST_DIG_DROP_CLOSE_DISTANCE,
+        isComplete,
+      });
   if (local.preempted || local.ok) return local;
   const fallbackEntity = nearestDroppedItemEntity(bot, targetPosition, FAST_DIG_DROP_SEARCH_RADIUS) || entity;
+  const fallbackTimeoutMs = isFastDig && !needsRoutedPickup(bot, targetPosition, fallbackEntity)
+    ? FAST_DIG_DROP_FALLBACK_TIMEOUT_MS
+    : COLLECT_BLOCK_DROP_FALLBACK_TIMEOUT_MS;
 
   const acquired = acquirePathfinder(bot, 'collect-drop', { skill: 'collect', phase: 'pickup-drop' });
   if (!acquired.ok) return { ok: false, reason: `pathfinder acquire failed during collect drop pickup: ${acquired.message}` };
@@ -1437,6 +1482,7 @@ async function collectNearbyDropAfterDig(bot, targetPosition, ctx, opts = {}) {
       reason: pathingFailureReason(outcome),
       local,
       appearWaitMs: found.waitedMs,
+      targetTimeoutMs: fallbackTimeoutMs,
       entityId: fallbackEntity.id ?? null,
       entityName: fallbackEntity.name ?? null,
       position: fallbackEntity.position ? toVec3(fallbackEntity.position) : null,

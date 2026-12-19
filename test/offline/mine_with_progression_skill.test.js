@@ -362,6 +362,47 @@ test('mine_with_progression bootstraps from empty inventory through portable wor
     .every((entry) => entry.params.direction === 'west'), true);
 });
 
+test('mine_with_progression rotates a shallow shaft after a hazard without losing the escape trail', async () => {
+  const harness = makeHarness({}, {
+    excavateShaft: ({ params, callCtx }) => {
+      if (params.targetY !== 61) return null;
+      if (params.direction === 'west') {
+        callCtx.callState.currentStep = { direction: 'west' };
+        callCtx.callState.escapeTrail = [{ x: 0, y: 64, z: 0 }];
+        return { ok: false, reason: 'hazard ahead: air', hazardClass: 'void_air' };
+      }
+      assert.equal(callCtx.callState.currentStep, null);
+      assert.deepEqual(callCtx.callState.escapeTrail, [{ x: 0, y: 64, z: 0 }]);
+      return null;
+    },
+  });
+  const result = await runMineWithProgression(harness.bot, {
+    ores: ['iron_ore'], count: 3, optionalCrafts: ['iron_pickaxe'],
+  }, ctx({ skillRunners: harness.skillRunners }));
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(harness.records.filter(r => r.skill === 'excavate_shaft').map(r => r.params.direction), ['west', 'north']);
+  assert.deepEqual(result.preparation.shallowCobblestoneShaftAttempts, [
+    { direction: 'west', reason: 'hazard ahead: air', hazardClass: 'void_air' },
+  ]);
+});
+
+test('mine_with_progression tries each shallow direction once and stops immediately on unrelated failures', async () => {
+  for (const [reason, expected] of [
+    ['no_safe_shaft_start_within_radius', ['west', 'north', 'south', 'east']],
+    ['world-model policy unavailable', ['west']],
+  ]) {
+    const harness = makeHarness({}, { excavateShaft: () => ({ ok: false, reason }) });
+    const result = await runMineWithProgression(harness.bot, {
+      ores: ['iron_ore'], count: 3, optionalCrafts: ['iron_pickaxe'],
+    }, ctx({ skillRunners: harness.skillRunners }));
+
+    assert.equal(result.ok, false);
+    assert.ok(result.reason.includes(reason));
+    assert.deepEqual(harness.records.filter(r => r.skill === 'excavate_shaft').map(r => r.params.direction), expected);
+  }
+});
+
 test('mine_with_progression keeps explicit bootstrap wood overrides near the start elevation', async () => {
   const harness = makeHarness({});
 

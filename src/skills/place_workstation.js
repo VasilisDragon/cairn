@@ -42,8 +42,8 @@ const HAZARD_BLOCKS = new Set(['lava', 'fire', 'soul_fire', 'magma_block', 'cact
 const PLACEMENT_SEARCH_RADIUS = 2;
 const PLACEMENT_VERTICAL_RADIUS = 1;
 const REACH_BLOCKS = 4.5;
-const BREAK_WALK_RANGE = 2;
-const BREAK_WALK_TIMEOUT_MS = 45000;
+const WALK_RANGE = 2;
+const WALK_TIMEOUT_MS = 45000;
 const PICKUP_TIMEOUT_MS = 3000;
 const FACE_UP = new Vec3(0, 1, 0);
 
@@ -59,7 +59,7 @@ export async function run(bot, params, ctx) {
   return failed(bot, ctx, `unknown workstation action "${params.action}"`);
 }
 
-async function placeWorkstation(bot, workstation, params, ctx) {
+async function placeWorkstation(bot, workstation, params, ctx, walked = false) {
   const inventory = readBotInventoryCounts(bot);
   if (!inventory.ok) return failed(bot, ctx, `inventory unavailable during place_workstation: ${inventory.error}`);
   if ((inventory.inventory[workstation] || 0) < 1) return failed(bot, ctx, 'no_workstation_in_inventory');
@@ -87,6 +87,16 @@ async function placeWorkstation(bot, workstation, params, ctx) {
     verticalRadius: params.verticalRadius ?? PLACEMENT_VERTICAL_RADIUS,
   });
   if (!selected.ok) {
+    if (!walked && !withinReach(bot, requested.target, REACH_BLOCKS)
+      && shouldWalkNearPlacementOrigin(selected.summary)) {
+      const approach = await walkNear(bot, requested.target, ctx, worldModelResult.model, 'place_walk');
+      if (approach.preempted) return approach;
+      if (approach.ok) {
+        // The inventory, world model and protected cells may have changed during the walk.
+        return placeWorkstation(bot, workstation, params, ctx, true);
+      }
+      selected.summary.walkFailure = approach.reason;
+    }
     return {
       ok: false,
       reason: `no_safe_placement_position: ${selected.reason}`,
@@ -207,7 +217,7 @@ async function breakAndCarryWorkstation(bot, workstation, params, ctx) {
   }
 
   if (!withinReach(bot, position, REACH_BLOCKS)) {
-    const walked = await walkNear(bot, position, ctx, worldModelResult.model);
+    const walked = await walkNear(bot, position, ctx, worldModelResult.model, 'break_walk');
     if (walked.preempted || !walked.ok) return walked;
   }
 
@@ -554,8 +564,8 @@ async function waitForPlacedBlock(bot, target, blockName, signal, timeoutMs = 30
   return last || queryBlock(bot, target);
 }
 
-async function walkNear(bot, position, ctx, worldModel) {
-  const acquired = acquirePathfinder(bot, 'place_workstation.walk', { skill: 'place_workstation', phase: 'break_walk' });
+async function walkNear(bot, position, ctx, worldModel, phase) {
+  const acquired = acquirePathfinder(bot, 'place_workstation.walk', { skill: 'place_workstation', phase });
   if (!acquired.ok) return failed(bot, ctx, `pathfinder acquire failed during place_workstation walk: ${acquired.message}`);
   const acq = acquired.acq;
   if (!acq) return preempted(bot, ctx, 'reactive holds pathfinder');
@@ -574,15 +584,21 @@ async function walkNear(bot, position, ctx, worldModel) {
         state: buildSnapshot(bot, stateCtx),
       };
     }
-    const goal = new pfGoals.GoalNear(position.x, position.y, position.z, BREAK_WALK_RANGE);
-    const installed = setPathfinderGoal(bot, acq.token, goal, { movements: movementConfig.movements }, { skill: 'place_workstation', phase: 'break_walk' });
+    const { movements } = movementConfig;
+    if (phase === 'place_walk') {
+      movements.canDig = false;
+      movements.allow1by1towers = false;
+      movements.scafoldingBlocks = [];
+    }
+    const goal = new pfGoals.GoalNear(position.x, position.y, position.z, WALK_RANGE);
+    const installed = setPathfinderGoal(bot, acq.token, goal, { movements }, { skill: 'place_workstation', phase });
     if (!installed.ok) return failed(bot, ctx, `pathfinder setGoal failed during place_workstation walk: ${installed.message}`);
-    const reached = await awaitGoalReached(bot, ctx.signal, BREAK_WALK_TIMEOUT_MS, { ownerToken: acq.token });
+    const reached = await awaitGoalReached(bot, ctx.signal, WALK_TIMEOUT_MS, { ownerToken: acq.token });
     if (reached.kind === 'reached') return { ok: true };
     if (reached.kind === 'preempted') return preempted(bot, ctx, 'reactive preempt during place_workstation walk');
     return failed(bot, ctx, `place_workstation walk failed: ${pathingFailureReason(reached)}`);
   } finally {
-    releasePathfinder(acq, { skill: 'place_workstation', phase: 'break_walk' });
+    releasePathfinder(acq, { skill: 'place_workstation', phase });
   }
 }
 

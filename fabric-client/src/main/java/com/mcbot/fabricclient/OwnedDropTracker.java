@@ -169,14 +169,9 @@ class OwnedDropTracker {
             latch(owned, nowMs);
             latchedNow = true;
         } else if (owned == null) {
-            if (reacquisitions >= MAX_REACQUISITIONS) {
-                reject("reacquisition_limit");
-                return currentUpdate(null, false, false, false);
-            }
-            owned = attributable(observations, lastPosition, attributedStackDelta);
-            if (owned == null || owned.position().horizontalDistanceTo(lastPosition) > REACQUISITION_DISTANCE
-                || Math.abs(owned.position().y() - lastPosition.y()) > REACQUISITION_DISTANCE) {
-                reject("despawned");
+            owned = replacement(observations);
+            if (owned == null) {
+                reject(reacquisitions >= MAX_REACQUISITIONS ? "reacquisition_limit" : "despawned");
                 return currentUpdate(null, false, false, false);
             }
             entityId = owned.entityId();
@@ -282,6 +277,16 @@ class OwnedDropTracker {
         stableObservations = 0;
     }
 
+    Observation replacement(List<Observation> observations) {
+        if (reacquisitions >= MAX_REACQUISITIONS) return null;
+        Observation candidate = attributable(observations, lastPosition, attributedStackDelta);
+        if (candidate == null || candidate.position().horizontalDistanceTo(lastPosition) > REACQUISITION_DISTANCE
+            || Math.abs(candidate.position().y() - lastPosition.y()) > REACQUISITION_DISTANCE) {
+            return null;
+        }
+        return candidate;
+    }
+
     private Observation ownedObservation(List<Observation> observations) {
         if (entityId == null) {
             return null;
@@ -311,7 +316,7 @@ class OwnedDropTracker {
             .orElse(null);
     }
 
-    private int attributableDelta(Observation observation) {
+    int attributableDelta(Observation observation) {
         if (observation == null || observation.entityId() == null) {
             return 0;
         }
@@ -332,7 +337,7 @@ class OwnedDropTracker {
         rejectionReason = reason;
     }
 
-    private Update currentUpdate(Observation observation, boolean latchedNow, boolean settledNow, boolean reacquiredNow) {
+    Update currentUpdate(Observation observation, boolean latchedNow, boolean settledNow, boolean reacquiredNow) {
         return new Update(
             phase,
             observation,

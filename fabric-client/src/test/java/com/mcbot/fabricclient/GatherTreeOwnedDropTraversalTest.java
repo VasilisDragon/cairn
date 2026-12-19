@@ -78,15 +78,15 @@ class GatherTreeOwnedDropTraversalTest {
     }
 
     @Test
-    void pickupCellAndInventoryGainAreAuthoritative() {
+    void pickupConfirmsOnlyTheSelectedRouteForThatEntity() {
         VoxelCell pickup = new VoxelCell(2, 60, 3);
 
         assertTrue(GatherTreeOwnedDropTraversal.reached(pickup, pickup));
         assertFalse(GatherTreeOwnedDropTraversal.reached(new VoxelCell(2, 61, 3), pickup));
-        assertTrue(GatherTreeOwnedDropTraversal.inventoryGainCompletes(1, 0));
-        assertFalse(GatherTreeOwnedDropTraversal.inventoryGainCompletes(0, 0));
-        assertTrue(GatherTreeOwnedDropTraversal.inventoryGainProvesSelectedRouteReached(1, 0, 1, 0));
-        assertFalse(GatherTreeOwnedDropTraversal.inventoryGainProvesSelectedRouteReached(0, 0, 1, 0));
-        assertFalse(GatherTreeOwnedDropTraversal.inventoryGainProvesSelectedRouteReached(1, 1, 1, 0));
+        UUID tracked = UUID.randomUUID();
+        assertTrue(GatherTreeOwnedDropTraversal.pickupConfirmsRoute(tracked, tracked, false));
+        assertFalse(GatherTreeOwnedDropTraversal.pickupConfirmsRoute(null, tracked, false));
+        assertFalse(GatherTreeOwnedDropTraversal.pickupConfirmsRoute(UUID.randomUUID(), tracked, false));
+        assertFalse(GatherTreeOwnedDropTraversal.pickupConfirmsRoute(tracked, tracked, true));
     }
 }

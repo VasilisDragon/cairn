@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +69,21 @@ final class GatherTreeOwnedDropRecoveryStateTest {
         assertFalse(laterDisappearance.complete());
         assertEquals(1, laterDisappearance.pendingRemovalUnits());
         assertEquals(0, laterDisappearance.attributedInventoryGain());
+    }
+
+    @Test
+    void distinctNewEventsCanPairAfterOlderUnmatchedEventsExpire() {
+        var gains = begin(1, 2, 19, 100L);
+        gains.observe(live(ENTITY_A, 2, ITEM, NEAR, 20, 150L));
+        gains.observe(live(ENTITY_A, 2, ITEM, NEAR, 21, 400L));
+        var pickup = gains.observe(live(ENTITY_A, 1, ITEM, NEAR, 21, 500L));
+        assertTrue(pickup.complete());
+        assertEquals(1, pickup.excessInventoryGain());
+
+        var reductions = begin(1, 3, 19, 100L);
+        reductions.observe(live(ENTITY_A, 2, ITEM, NEAR, 19, 150L));
+        reductions.observe(live(ENTITY_A, 1, ITEM, NEAR, 19, 400L));
+        assertTrue(reductions.observe(live(ENTITY_A, 1, ITEM, NEAR, 20, 500L)).complete());
     }
 
     @Test
@@ -193,57 +210,90 @@ final class GatherTreeOwnedDropRecoveryStateTest {
         assertFalse(backwards.active());
     }
 
-    @Test
-    void trackerAdapterPrimesThenBindsExactEntityWithoutUsingCumulativeInventoryAsProof() {
-        GatherTreeOwnedDropRecoveryState state = new GatherTreeOwnedDropRecoveryState();
-        assertTrue(state.begin("gather-1", 7L, 19));
-        GatherTreeDropTracker.Position trackerItem =
-            new GatherTreeDropTracker.Position(ITEM.x(), ITEM.y(), ITEM.z());
-        GatherTreeDropTracker.Position trackerPlayer =
-            new GatherTreeDropTracker.Position(NEAR.x(), NEAR.y(), NEAR.z());
-        GatherTreeDropTracker.Observation live = new GatherTreeDropTracker.Observation(
-            ENTITY_A, 1, trackerItem, true, true);
+    private static final GatherTreeDropTracker.Position DROP = new GatherTreeDropTracker.Position(10.5, 64, 10.5);
 
-        var inventoryFirst = state.observe(
-            "gather-1", 7L, ENTITY_A, 1, 1, 19, 20, live, trackerPlayer, 150L);
-        assertFalse(inventoryFirst.complete());
-        assertTrue(state.hasPendingEvidence());
+    private static GatherTreeDropTracker tracker() {
+        var tracker = new GatherTreeDropTracker();
+        tracker.arm(Map.of(), DROP, 0L);
+        tracker.beginAcquisition(50L);
+        return tracker;
+    }
 
-        var complete = state.observe(
-            "gather-1", 7L, ENTITY_A, 1, 1, 19, 20, null, trackerPlayer, 200L);
-        assertTrue(complete.complete());
-        assertTrue(complete.entityConsumed());
-        assertEquals(1, complete.trackedStackBefore());
-        assertEquals(-1, complete.trackedStackAfter());
-        assertEquals(1, complete.observedInventoryGain());
+    private static GatherTreeDropTracker.Observation stack(UUID id, int count) {
+        return new GatherTreeDropTracker.Observation(id, count, DROP, true, true);
     }
 
     @Test
-    void preAttributionInventoryGainIsExcessAndCannotCompleteAfterEntityBinding() {
-        GatherTreeOwnedDropRecoveryState state = new GatherTreeOwnedDropRecoveryState();
-        assertTrue(state.begin("gather-1", 7L, 19));
+    void trackerBindsCurrentInventoryAndOnlyCreditsTheOriginalUnitAfterAMerge() {
+        var tracker = tracker();
+        tracker.sample("gather", List.of(), DROP, 19, 60L);
+        tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 20, 100L);
+        var grown = tracker.sample("gather", List.of(stack(ENTITY_A, 3)), DROP, 20, 150L);
+        assertEquals(3, grown.pickup().trackedStackBefore());
+        assertEquals(1, tracker.attributedStackDelta());
+        var reduced = tracker.sample("gather", List.of(stack(ENTITY_A, 2)), DROP, 20, 200L);
+        assertFalse(reduced.pickup().complete());
+        var pickup = tracker.sample("gather", List.of(stack(ENTITY_A, 2)), DROP, 22, 250L).pickup();
+        assertTrue(pickup.complete());
+        assertEquals(1, pickup.attributedInventoryGain());
+        assertEquals(1, pickup.excessInventoryGain());
+        assertEquals(2, pickup.trackedStackAfter());
+    }
 
-        var unrelated = state.observeUnattributedInventory("gather-1", 7L, 20, 125L);
-        assertFalse(unrelated.complete());
-        assertEquals(1, unrelated.excessInventoryGain());
-        assertEquals(0, unrelated.pendingInventoryUnits());
+    @Test
+    void aNewIdentityCanAlreadyContainOtherLogsOnTheFirstObservation() {
+        var tracker = new GatherTreeDropTracker();
+        tracker.arm(Map.of(ENTITY_A, 2), DROP, 0L);
+        tracker.beginAcquisition(50L);
+        var first = tracker.sample("gather", List.of(stack(ENTITY_B, 3)), DROP, 19, 100L);
+        assertEquals(3, first.pickup().trackedStackBefore());
+        assertEquals(1, first.pickup().attributedUnits());
+        var reduced = tracker.sample("gather", List.of(stack(ENTITY_B, 2)), DROP, 20, 150L);
+        assertTrue(reduced.pickup().complete());
+    }
 
-        GatherTreeDropTracker.Position trackerItem =
-            new GatherTreeDropTracker.Position(ITEM.x(), ITEM.y(), ITEM.z());
-        GatherTreeDropTracker.Position trackerPlayer =
-            new GatherTreeDropTracker.Position(NEAR.x(), NEAR.y(), NEAR.z());
-        GatherTreeDropTracker.Observation live = new GatherTreeDropTracker.Observation(
-            ENTITY_A, 1, trackerItem, true, true);
-        var bound = state.observe(
-            "gather-1", 7L, ENTITY_A, 1, 1, 19, 20, live, trackerPlayer, 150L);
-        assertFalse(bound.complete());
-        assertEquals(0, bound.pendingInventoryUnits());
+    @Test
+    void oneReductionCannotBeReplayedByLaterUnchangedObservations() {
+        var tracker = tracker();
+        tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 19, 100L);
+        tracker.sample("gather", List.of(stack(ENTITY_A, 3)), DROP, 19, 125L);
+        tracker.sample("gather", List.of(stack(ENTITY_A, 2)), DROP, 19, 150L);
+        var late = tracker.sample("gather", List.of(stack(ENTITY_A, 2)), DROP, 20, 451L);
+        assertFalse(late.pickup().complete());
+        assertEquals(0, late.pickup().pendingRemovalUnits());
+    }
 
-        var removed = state.observe(
-            "gather-1", 7L, ENTITY_A, 1, 1, 19, 20, null, trackerPlayer, 175L);
-        assertFalse(removed.complete());
-        assertEquals(1, removed.pendingRemovalUnits());
-        assertEquals(0, removed.attributedInventoryGain());
+    @Test
+    void trackerRebindDropsOldEvidenceThenAllowsDelayedPickupOfTheReplacement() {
+        var tracker = tracker();
+        tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 19, 100L);
+        tracker.sample("gather", List.of(stack(ENTITY_A, 5)), DROP, 20, 150L);
+        var rebound = tracker.sample("gather", List.of(stack(ENTITY_B, 2)), DROP, 21, 200L);
+        assertTrue(rebound.tracking().reacquiredNow());
+        assertEquals(2, rebound.pickup().trackedStackBefore());
+        var missing = tracker.sample("gather", List.of(), DROP, 21, 250L);
+        assertTrue(missing.awaitingInventory());
+        assertFalse(missing.pickup().complete());
+        var pickup = tracker.sample("gather", List.of(), DROP, 22, 550L);
+        assertTrue(pickup.pickup().complete());
+        assertEquals(1, pickup.pickup().attributedInventoryGain());
+    }
+
+    @Test
+    void lossOfSightAndResetCannotTurnAnUnrelatedGainIntoRecovery() {
+        var tracker = tracker();
+        tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 19, 100L);
+        assertTrue(tracker.sample("gather", List.of(), DROP, 19, 150L).awaitingInventory());
+        var returned = tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 19, 200L);
+        assertFalse(returned.awaitingInventory());
+        assertTrue(returned.pickup().active());
+        assertFalse(tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 20, 225L).pickup().complete());
+        tracker.arm(Map.of(ENTITY_A, 1), DROP, 250L);
+        tracker.beginAcquisition(300L);
+        var next = tracker.sample("gather", List.of(stack(ENTITY_A, 2)), DROP, 20, 350L);
+        assertEquals(1, next.pickup().attributedUnits());
+        assertFalse(tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 20, 400L).pickup().complete());
+        assertTrue(tracker.sample("gather", List.of(stack(ENTITY_A, 1)), DROP, 21, 450L).pickup().complete());
     }
 
     private static GatherTreeOwnedDropRecoveryState begin(

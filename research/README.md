@@ -11,6 +11,11 @@ If you're comparing raw actions with higher-level skills, start with
 a pickup that looked successful for the wrong reason, see the separate
 [Fabric experiment](owned-drop/README.md).
 
+I also [checked the setup for 840 navigation attempts](navigation/README.md).
+For 190 of the 400 attempts with start logs, the controller saw the player
+more than 20 blocks from the requested area. Every one of those attempts
+failed. The notes separate those cases from the repeated route tests.
+
 ## Start with these two runs
 
 In May 2026 I was asking a Mineflayer bot to make an iron pickaxe. Here

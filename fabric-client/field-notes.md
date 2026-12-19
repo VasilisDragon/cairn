@@ -70,6 +70,12 @@ The [Mineflayer defaults](../src/config.js) favor fleeing. Its optional
 recent damage and the time available to finish a fight. Record the decision
 separately from applied attacks and observed damage.
 
+In a separate controlled run, the client reached 3 HP and recorded one
+final snapshot immediately before disconnecting in the same logged second.
+The terminal reason was `combat_critical_health`. All 25 setup commands had
+receipts. The disconnect check passed and the mission counted as a failure.
+For comparison, see the recovery timeout below.
+
 ## Combat interrupting a descent
 
 Use Normal at midnight, a level stone platform with at least ten blocks of

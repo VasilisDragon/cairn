@@ -280,7 +280,9 @@ Honest current state, by maturity tier:
   ranged-kiting, flee, armor) and a deterministic opportunity layer (village
   harvest, iron-golem shortcut) layered in. Decomposed into individually-tested
   controllers and planners (JUnit + Node).
-  See its [README](fabric-client/README.md).
+  See its [README](fabric-client/README.md). For an offline example, try
+  [the pickup detour](research/route-commitment/README.md). It shows why
+  the bot got stuck when it abandoned a good route for a shorter one.
 - C4 combat heuristic extraction
 - C5 Phase 1 prismarine-viewer integration
 - Optional behavior-shaping refinements (see [Optional behavior shaping](#optional-behavior-shaping) below)

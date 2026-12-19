@@ -386,10 +386,15 @@ public final class ConstructiveNav3DHardeningBatch {
             return new VoxelCell(x, y, z);
         }
         if (perception.inBounds(x, y + 1, z) && perception.isStandable(x, y + 1, z)) {
-            return new VoxelCell(x, y + 1, z);
+            return bodyClearAndSafe(perception, from.x(), y + 1, from.z())
+                ? new VoxelCell(x, y + 1, z) : null;
         }
         for (int drop = 1; drop <= WalkabilityClassifier.MAX_SAFE_DROP; drop++) {
-            if (perception.inBounds(x, y - drop, z) && perception.isStandable(x, y - drop, z)) {
+            // Independently trace the two-cell body at each height before landing.
+            if (!perception.inBounds(x, y - drop, z) || !bodyClearAndSafe(perception, x, y - drop + 1, z)) {
+                return null;
+            }
+            if (perception.isStandable(x, y - drop, z)) {
                 return new VoxelCell(x, y - drop, z);
             }
         }

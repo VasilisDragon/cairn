@@ -191,6 +191,9 @@ on the integrated-server thread before each command executes.
 
 ## Try the planners offline
 
+For the 3D planner on its own, see [voxel-pathfinding](https://github.com/VasilisDragon/voxel-pathfinding).
+It has a Java 21 example that routes around a low ceiling using just the library JAR.
+
 Run these from `fabric-client/` without starting the client. The Java tests
 need the Gradle dependencies available locally or a connection to fetch them.
 

@@ -53,9 +53,9 @@ answer a separate question. Can the planner find a reachable place to stand?
 Even when the answer is yes, check the space the player moves through.
 
 In a two-column synthetic world with solid blocks only at `(0,0,0)`,
-`(1,-1,0)` and `(1,2,0)`, [VoxelAStar](../../fabric-client/src/main/java/com/mcbot/fabricclient/VoxelAStar.java)
-returned the drop from `(0,1,0)` to `(1,0,0)`. Both endpoints have headroom.
-The overhang occupies the player's head height when entering the second
-column. The base search alone doesn't establish that the move will work
-in-game. [GatherTreeReachableSeedPlanner](../../fabric-client/src/main/java/com/mcbot/fabricclient/GatherTreeReachableSeedPlanner.java)
-performs an extra body clearance check for its own routes.
+`(1,-1,0)` and `(1,2,0)`, the original search allowed a drop from
+`(0,1,0)` to `(1,0,0)`. Both endpoints have headroom, but the player's
+head would hit the overhang on entry. [VoxelAStar](../../fabric-client/src/main/java/com/mcbot/fabricclient/VoxelAStar.java)
+now checks the whole fall and the extra head space needed to step back up.
+The [regression tests](../../fabric-client/src/test/java/com/mcbot/fabricclient/VoxelAStarTest.java)
+cover both directions and a hazard above a deeper landing.

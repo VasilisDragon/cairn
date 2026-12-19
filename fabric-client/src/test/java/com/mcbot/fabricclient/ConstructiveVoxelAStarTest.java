@@ -54,6 +54,11 @@ class ConstructiveVoxelAStarTest {
         ), stepKinds(diagnostic.plan()));
         assertEquals(List.of(new VoxelCell(0, 64, 0)), diagnostic.plan().placements());
         assertLegal(world, start, goal, diagnostic.plan(), 1);
+
+        // The player can still pillar here but can no longer step up from the pillar.
+        world.support(0, 67, 0);
+        assertFalse(ConstructiveVoxelAStar.isLegalPlan(world, start, goal, diagnostic.plan(), 1));
+        assertFalse(ConstructiveVoxelAStar.diagnose(world, start, goal, new AgentBuildCapability(1)).routeFound());
     }
 
     @Test

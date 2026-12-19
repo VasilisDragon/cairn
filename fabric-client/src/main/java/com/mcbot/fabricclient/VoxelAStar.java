@@ -110,6 +110,10 @@ public final class VoxelAStar {
         VoxelCell stepUp = new VoxelCell(x, y + 1, z);
         if (perception.inBounds(stepUp.x(), stepUp.y(), stepUp.z())
             && perception.isStandable(stepUp.x(), stepUp.y(), stepUp.z())) {
+            // The head rises in the departure column before the feet can clear the step.
+            if (!isClear(perception, from.x(), y + 2, from.z())) {
+                return Move.rejected("insufficient_clearance");
+            }
             return new Move(stepUp, 1, "");
         }
         for (int drop = 1; drop <= WalkabilityClassifier.MAX_SAFE_DROP; drop++) {
@@ -118,10 +122,23 @@ public final class VoxelAStar {
                 continue;
             }
             if (perception.isStandable(down.x(), down.y(), down.z())) {
+                // The landing already covers feet and head. Check the rest of the fall
+                // in the destination column, starting at the original head height.
+                for (int offset = 0; offset < drop; offset++) {
+                    if (!isClear(perception, x, y + 1 - offset, z)) {
+                        return Move.rejected("insufficient_clearance");
+                    }
+                }
                 return new Move(down, 1, "");
             }
         }
         return Move.rejected("no_traversable_destination");
+    }
+
+    private static boolean isClear(VoxelPerception perception, int x, int y, int z) {
+        return perception.inBounds(x, y, z)
+            && !perception.isSolid(x, y, z)
+            && !perception.isHazard(x, y, z);
     }
 
     private static int heuristic(VoxelCell from, VoxelCell to) {

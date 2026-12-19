@@ -54,21 +54,7 @@ final class GatherTreeOwnedDropTraversal {
         return OwnedDropTraversal.driveSuffix(validatedDescentStep);
     }
 
-    static boolean inventoryGainCompletes(int currentLogs, int previousLogs) {
-        return OwnedDropTraversal.inventoryGainCompletes(currentLogs, previousLogs);
-    }
-
-    static boolean inventoryGainProvesSelectedRouteReached(
-        int selectedCount,
-        int reachedCount,
-        int currentLogs,
-        int previousLogs
-    ) {
-        return OwnedDropTraversal.inventoryGainProvesSelectedRouteReached(
-            selectedCount,
-            reachedCount,
-            currentLogs,
-            previousLogs
-        );
+    static boolean pickupConfirmsRoute(UUID routeEntity, UUID recoveredEntity, boolean rejected) {
+        return !rejected && routeEntity != null && routeEntity.equals(recoveredEntity);
     }
 }

@@ -20,7 +20,6 @@ final class GatherTreeOwnedDropRecoveryState {
     static final double MAX_HORIZONTAL_PICKUP_DISTANCE = 2.0D;
     static final double MAX_VERTICAL_PICKUP_DISTANCE = 2.0D;
     static final int MAX_ATTRIBUTED_UNITS = 64;
-    private static final int MAX_PENDING_EVENTS = MAX_ATTRIBUTED_UNITS;
 
     enum Outcome {
         INACTIVE,
@@ -242,29 +241,6 @@ final class GatherTreeOwnedDropRecoveryState {
         return true;
     }
 
-    /**
-     * Primes an episode before the owned entity has been attributed by the tracker.
-     *
-     * <p>This overload deliberately cannot recover anything.  Exact identity, count, and position
-     * are still required through {@link #rebindEntity} or the first live compatibility
-     * {@link #observe} call.</p>
-     */
-    boolean begin(String commandId, long ownedDropEpisode, int inventoryBaseline) {
-        clearInternal(Outcome.INACTIVE, "inactive");
-        Scope candidate = new Scope(commandId, ownedDropEpisode);
-        if (!candidate.valid() || inventoryBaseline < 0) {
-            lastOutcome = Outcome.INVALID_CLEARED;
-            lastReason = "invalid_episode";
-            return false;
-        }
-        scope = candidate;
-        episodeInventoryBaseline = inventoryBaseline;
-        currentInventoryCount = inventoryBaseline;
-        lastOutcome = Outcome.PENDING;
-        lastReason = "awaiting_exact_entity_attribution";
-        return true;
-    }
-
     Assessment observe(Observation observation) {
         if (!active()) {
             return assessment();
@@ -296,113 +272,6 @@ final class GatherTreeOwnedDropRecoveryState {
         return assessment();
     }
 
-    /**
-     * Records inventory movement observed after an owned-drop episode begins but before the
-     * tracker has bound an exact entity. Such movement is diagnostic excess only: without an
-     * entity identity and stack reduction it can never become pickup authority later.
-     */
-    Assessment observeUnattributedInventory(
-        String commandId,
-        long ownedDropEpisode,
-        int inventoryCount,
-        long observedAtMs
-    ) {
-        Scope expectedScope = new Scope(commandId, ownedDropEpisode);
-        if (scope == null || !scope.equals(expectedScope)) {
-            clearInternal(Outcome.SCOPE_CHANGED_CLEARED, "command_or_episode_changed");
-            return assessment();
-        }
-        if (entityId != null || inventoryCount < 0 || observedAtMs < lastObservedAtMs) {
-            clearInternal(Outcome.INVALID_CLEARED, "invalid_unattributed_inventory");
-            return assessment();
-        }
-        observeInventory(inventoryCount, observedAtMs, false);
-        lastObservedAtMs = observedAtMs;
-        lastOutcome = Outcome.PENDING;
-        lastReason = "awaiting_exact_entity_attribution";
-        return assessment();
-    }
-
-    /**
-     * Adapter for the existing gather-tree tracker.  It retains the pure record API above while
-     * keeping all causal decisions in this state machine.
-     */
-    Assessment observe(
-        String commandId,
-        long ownedDropEpisode,
-        UUID expectedEntityId,
-        int expectedAttributedUnits,
-        int referenceStackCount,
-        int inventoryBaseline,
-        int inventoryCount,
-        GatherTreeDropTracker.Observation trackedObservation,
-        GatherTreeDropTracker.Position playerPosition,
-        long observedAtMs
-    ) {
-        Scope expectedScope = new Scope(commandId, ownedDropEpisode);
-        if (scope == null || !scope.equals(expectedScope)) {
-            clearInternal(Outcome.SCOPE_CHANGED_CLEARED, "command_or_episode_changed");
-            return assessment();
-        }
-        if (inventoryBaseline != episodeInventoryBaseline
-            || expectedEntityId == null
-            || expectedAttributedUnits <= 0
-            || expectedAttributedUnits > MAX_ATTRIBUTED_UNITS
-            || referenceStackCount < expectedAttributedUnits
-            || playerPosition == null) {
-            clearInternal(Outcome.INVALID_CLEARED, "invalid_tracker_observation");
-            return assessment();
-        }
-
-        if (entityId == null) {
-            if (trackedObservation == null
-                || !trackedObservation.alive()
-                || !expectedEntityId.equals(trackedObservation.entityId())
-                || trackedObservation.position() == null) {
-                lastOutcome = Outcome.PENDING;
-                lastReason = "awaiting_exact_entity_observation";
-                return assessment();
-            }
-            entityId = expectedEntityId;
-            entityPresent = true;
-            entityStackCount = Math.max(referenceStackCount, trackedObservation.stackCount());
-            entityStackHighWater = entityStackCount;
-            lastEntityPosition = fromTracker(trackedObservation.position());
-            attributedUnits = expectedAttributedUnits;
-        } else if (!entityId.equals(expectedEntityId)) {
-            clearInternal(Outcome.SCOPE_CHANGED_CLEARED, "entity_or_attribution_changed");
-            return assessment();
-        } else if (attributedUnits == 0) {
-            attributedUnits = expectedAttributedUnits;
-        } else if (attributedUnits != expectedAttributedUnits) {
-            clearInternal(Outcome.SCOPE_CHANGED_CLEARED, "entity_or_attribution_changed");
-            return assessment();
-        }
-
-        if (trackedObservation != null
-            && trackedObservation.alive()
-            && expectedEntityId.equals(trackedObservation.entityId())
-            && referenceStackCount > entityStackCount) {
-            // Same-UUID merge growth is a new exact reference, never a recovered unit.
-            entityStackCount = referenceStackCount;
-            entityStackHighWater = Math.max(entityStackHighWater, referenceStackCount);
-        }
-        Position itemPosition = trackedObservation == null
-            ? null
-            : fromTracker(trackedObservation.position());
-        Observation observation = new Observation(
-            expectedScope,
-            expectedEntityId,
-            trackedObservation != null && trackedObservation.alive(),
-            trackedObservation == null ? 0 : trackedObservation.stackCount(),
-            itemPosition,
-            fromTracker(playerPosition),
-            inventoryCount,
-            observedAtMs
-        );
-        return observe(observation);
-    }
-
     RebindResult rebind(Rebind rebind) {
         if (!active()) {
             return RebindResult.INACTIVE;
@@ -429,64 +298,11 @@ final class GatherTreeOwnedDropRecoveryState {
         rebound = true;
         entityPresent = true;
         entityStackCount = rebind.replacementStackCount();
-        entityStackHighWater = Math.max(entityStackHighWater, entityStackCount);
+        entityStackHighWater = entityStackCount;
         lastEntityPosition = rebind.replacementPosition();
         lastObservedAtMs = rebind.observedAtMs();
         updateOutcome();
         return RebindResult.REBOUND;
-    }
-
-    /**
-     * Explicit tracker-reacquisition adapter.  Initial exact binding is allowed while an episode
-     * is merely primed; after binding, exactly one identity replacement is allowed.
-     */
-    RebindResult rebindEntity(
-        String commandId,
-        long ownedDropEpisode,
-        UUID replacementEntityId,
-        int replacementStackCount,
-        GatherTreeDropTracker.Position replacementPosition,
-        long observedAtMs
-    ) {
-        Scope expectedScope = new Scope(commandId, ownedDropEpisode);
-        if (scope == null || !scope.equals(expectedScope)) {
-            clearInternal(Outcome.SCOPE_CHANGED_CLEARED, "command_or_episode_changed");
-            return RebindResult.SCOPE_CHANGED_CLEARED;
-        }
-        Position converted = fromTracker(replacementPosition);
-        if (replacementEntityId == null
-            || replacementStackCount <= 0
-            || converted == null
-            || observedAtMs < lastObservedAtMs) {
-            return RebindResult.INVALID;
-        }
-        if (entityId == null) {
-            entityId = replacementEntityId;
-            entityPresent = true;
-            entityStackCount = replacementStackCount;
-            entityStackHighWater = replacementStackCount;
-            lastEntityPosition = converted;
-            lastObservedAtMs = observedAtMs;
-            lastReason = "awaiting_attribution_units";
-            return RebindResult.REBOUND;
-        }
-        if (entityId.equals(replacementEntityId)) {
-            entityPresent = true;
-            entityStackCount = replacementStackCount;
-            entityStackHighWater = Math.max(entityStackHighWater, replacementStackCount);
-            lastEntityPosition = converted;
-            lastObservedAtMs = observedAtMs;
-            return RebindResult.REBOUND;
-        }
-        return rebind(new Rebind(
-            expectedScope,
-            entityId,
-            replacementEntityId,
-            replacementStackCount,
-            converted,
-            Math.max(0, currentInventoryCount),
-            observedAtMs
-        ));
     }
 
     void reset() {
@@ -495,16 +311,6 @@ final class GatherTreeOwnedDropRecoveryState {
 
     boolean active() {
         return scope != null && entityId != null;
-    }
-
-    boolean primed() {
-        return scope != null;
-    }
-
-    boolean hasPendingEvidence() {
-        return !pendingInventory.isEmpty()
-            || !pendingRemoval.isEmpty()
-            || causallyRecoveredUnits > 0;
     }
 
     Assessment assessment() {
@@ -547,15 +353,7 @@ final class GatherTreeOwnedDropRecoveryState {
             excessInventoryGain += increase;
             return;
         }
-        int remainingCapacity = Math.max(
-            0,
-            attributedUnits - causallyRecoveredUnits - pendingUnits(pendingInventory)
-        );
-        int admitted = Math.min(increase, remainingCapacity);
-        if (admitted > 0) {
-            addPending(pendingInventory, observedAtMs, admitted);
-        }
-        excessInventoryGain += increase - admitted;
+        excessInventoryGain += addPending(pendingInventory, observedAtMs, increase);
     }
 
     private void observeEntity(Observation observation) {
@@ -564,7 +362,7 @@ final class GatherTreeOwnedDropRecoveryState {
         if (!observation.entityPresent()) {
             if (entityPresent && previousCount > 0
                 && withinPickupEnvelope(observation.playerPosition(), previousPosition, null)) {
-                addRemoval(observation.observedAtMs(), previousCount);
+                addPending(pendingRemoval, observation.observedAtMs(), previousCount);
             }
             entityPresent = false;
             entityStackCount = 0;
@@ -578,7 +376,7 @@ final class GatherTreeOwnedDropRecoveryState {
             pendingRemoval.clear();
         } else if (currentCount < previousCount
             && withinPickupEnvelope(observation.playerPosition(), previousPosition, currentPosition)) {
-            addRemoval(observation.observedAtMs(), previousCount - currentCount);
+            addPending(pendingRemoval, observation.observedAtMs(), previousCount - currentCount);
         }
         entityPresent = true;
         entityStackCount = currentCount;
@@ -586,22 +384,22 @@ final class GatherTreeOwnedDropRecoveryState {
         lastEntityPosition = currentPosition;
     }
 
-    private void addRemoval(long observedAtMs, int units) {
-        int remainingCapacity = Math.max(
-            0,
-            attributedUnits - causallyRecoveredUnits - pendingUnits(pendingRemoval)
-        );
-        int admitted = Math.min(Math.max(0, units), remainingCapacity);
-        if (admitted > 0) {
-            addPending(pendingRemoval, observedAtMs, admitted);
+    // Keep the newest real changes, bounded by the number of units still attributable.
+    // Repeated observations of an unchanged stack never extend a pairing window.
+    private int addPending(Deque<PendingEvent> queue, long observedAtMs, int units) {
+        int capacity = attributedUnits - causallyRecoveredUnits;
+        int admitted = Math.min(capacity, units);
+        int displaced = Math.max(0, pendingUnits(queue) + admitted - capacity);
+        int remaining = displaced;
+        while (remaining > 0) {
+            PendingEvent oldest = queue.getFirst();
+            int remove = Math.min(remaining, oldest.units);
+            oldest.units -= remove;
+            remaining -= remove;
+            if (oldest.units == 0) queue.removeFirst();
         }
-    }
-
-    private static void addPending(Deque<PendingEvent> queue, long observedAtMs, int units) {
-        if (units <= 0 || queue.size() >= MAX_PENDING_EVENTS) {
-            return;
-        }
-        queue.addLast(new PendingEvent(observedAtMs, units));
+        if (admitted > 0) queue.addLast(new PendingEvent(observedAtMs, admitted));
+        return units - admitted + displaced;
     }
 
     private void pairPendingEvents() {
@@ -728,9 +526,5 @@ final class GatherTreeOwnedDropRecoveryState {
 
     private static String normalize(String value) {
         return value == null ? "" : value.trim();
-    }
-
-    private static Position fromTracker(GatherTreeDropTracker.Position position) {
-        return position == null ? null : new Position(position.x(), position.y(), position.z());
     }
 }

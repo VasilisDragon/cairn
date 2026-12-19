@@ -21557,7 +21557,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         run.minimumHealth = Math.min(run.minimumHealth, player.getHealth());
         updateGatherTreeBreakStanceEpisodeMetrics(run, nowMs);
         InventoryCounter.InventoryLogSnapshot inventory = InventoryCounter.countPlayerLogs(player);
-        reconcileGatherTreeInventoryGain(player, run, inventory, nowMs);
+        reconcileGatherTreeInventoryGain(client, player, run, inventory, nowMs);
 
         if (run.commandDeadline.expiredAt(nowMs)) {
             return expireGatherTreeCommand(client, player, inventory, effective, run, nowMs);
@@ -21790,8 +21790,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             }
         }
 
-        GatherTreeDropTracker.Update ownedDrop = updateGatherTreeOwnedDrop(client, run, target, nowMs);
-        if (ownedDrop != null && GatherTreeOwnedDropTraversal.holdStationary(ownedDrop.phase())) {
+        GatherTreeDropTracker.Sample sample = updateGatherTreeOwnedDrop(client, player, run, inventory, nowMs);
+        GatherTreeDropTracker.Update ownedDrop = sample == null ? null : sample.tracking();
+        if (sample != null && (sample.awaitingInventory() || GatherTreeOwnedDropTraversal.holdStationary(ownedDrop.phase()))) {
             return new ControlDecision(stopFrom(effective, "gather_tree_wait_owned_drop"), InputState.stop());
         }
 
@@ -24388,6 +24389,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return new ControlDecision(lookIntent, InputState.stop());
         }
         if (!run.dropTracker.armed()) {
+            run.ownedDropItem = net.minecraft.registry.Registries.ITEM.getId(
+                client.world.getBlockState(target).getBlock().asItem()).getPath();
+            run.lastTargetItemCount = InventoryCounter.countPlayerLogs(player).logsByItem().getOrDefault(run.ownedDropItem, 0);
             run.dropTracker.arm(
                 gatherTreeLogItemSnapshot(client, target),
                 new GatherTreeDropTracker.Position(
@@ -28473,7 +28477,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         updateGatherTreeBreakStanceEpisodeMetrics(run, nowMs);
         InventoryCounter.InventoryLogSnapshot inventory = InventoryCounter.countPlayerLogs(player);
-        reconcileGatherTreeInventoryGain(player, run, inventory, nowMs);
+        reconcileGatherTreeInventoryGain(client, player, run, inventory, nowMs);
         expireGatherTreeCommand(client, player, inventory, effective, run, nowMs);
     }
 
@@ -28710,7 +28714,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         InventoryCounter.InventoryPlankSnapshot planks = InventoryCounter.countPlayerPlanks(player);
         BlockPos targetBeforeReconciliation = run == null ? null : run.currentTarget;
         if (run != null) {
-            reconcileGatherTreeInventoryGain(player, run, logs, nowMs);
+            reconcileGatherTreeInventoryGain(client, player, run, logs, nowMs);
         }
         if (!GatherTreeInventoryCompletionPolicy.isSatisfied(
                 requirement.requiredLogs(),
@@ -28813,26 +28817,32 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     }
 
     private void reconcileGatherTreeInventoryGain(
+        MinecraftClient client,
         ClientPlayerEntity player,
         GatherTreeRun run,
         InventoryCounter.InventoryLogSnapshot inventory,
         long nowMs
     ) {
-        if (run == null
-            || run.currentTarget == null
-            || inventory.logCount() <= run.lastVerifiedLogCount) {
+        if (run == null || run.currentTarget == null || !run.dropTracker.armed()) return;
+        int count = inventory.logsByItem().getOrDefault(run.ownedDropItem, 0);
+        if (!run.breakDone) {
+            if (!client.world.getBlockState(run.currentTarget).isAir()) run.lastTargetItemCount = count;
             return;
         }
+        int delta = count - run.lastTargetItemCount;
+        run.lastTargetItemCount = count;
         BlockPos collectedTarget = run.currentTarget;
+        // Bind a visible entity before considering an immediate pickup. Observe even without
+        // a gain because a merge or partial pickup can arrive before the inventory packet.
+        var sample = updateGatherTreeOwnedDrop(client, player, run, inventory, nowMs);
         if (run.dropTracker.entityId() != null) {
+            if (!sample.pickup().complete()) return;
+            delta = sample.pickup().attributedInventoryGain();
             GatherTreeDropTracker.Position initial = run.dropTracker.initialPosition();
             GatherTreeDropTracker.Position settled = run.dropTracker.settledPosition();
             VoxelCell playerFeet = gatherTreePlayerFeet(player);
-            if (GatherTreeOwnedDropTraversal.inventoryGainProvesSelectedRouteReached(
-                run.ownedDropNav3dSelectedCount,
-                run.ownedDropNav3dReachedCount,
-                inventory.logCount(),
-                run.lastVerifiedLogCount
+            if (GatherTreeOwnedDropTraversal.pickupConfirmsRoute(
+                run.ownedDropRouteEntityId, sample.pickup().entityId(), run.ownedDropRecoveryRejected
             )) {
                 markGatherTreeOwnedDropReached(run, collectedTarget, playerFeet, nowMs, "inventory_confirmed");
             }
@@ -28851,10 +28861,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 run.dropTracker.routeAttempts(),
                 Math.max(0L, nowMs - run.collectStartedAtMs)
             );
+        } else if (delta <= 0) {
+            return;
         }
         run.completedTargets.add(collectedTarget);
-        int delta = inventory.logCount() - run.lastVerifiedLogCount;
-        run.lastVerifiedLogCount = inventory.logCount();
         LOGGER.info(
             "gather_tree.log_collected instanceId={} commandId={} target={} delta={} inventoryLogsAfter={} logsByItem={}",
             instanceId,
@@ -29239,6 +29249,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return;
         }
         run.dropTracker.reset();
+        run.ownedDropSample = null;
+        run.ownedDropItem = "";
         run.ownedDropRoute = List.of();
         run.ownedDropRouteEntityId = null;
         run.ownedDropRoutePosition = null;
@@ -31198,7 +31210,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
 
     private Map<UUID, Integer> gatherTreeLogItemSnapshot(MinecraftClient client, BlockPos target) {
         Map<UUID, Integer> counts = new HashMap<>();
-        for (GatherTreeDropTracker.Observation observation : gatherTreeLogItemObservations(client, target)) {
+        for (GatherTreeDropTracker.Observation observation : gatherTreeLogItemObservations(client, target, null, null)) {
             counts.put(observation.entityId(), observation.stackCount());
         }
         return Map.copyOf(counts);
@@ -31206,7 +31218,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
 
     private List<GatherTreeDropTracker.Observation> gatherTreeLogItemObservations(
         MinecraftClient client,
-        BlockPos target
+        BlockPos target,
+        String expectedItem,
+        UUID trackedId
     ) {
         if (client == null || client.world == null || target == null) {
             return List.of();
@@ -31228,7 +31242,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 continue;
             }
             String itemId = net.minecraft.registry.Registries.ITEM.getId(stack.getItem()).getPath();
-            if (!stack.isIn(ItemTags.LOGS) && !InventoryCounter.isLogItemId(itemId)) {
+            if (expectedItem != null ? !expectedItem.equals(itemId)
+                : !stack.isIn(ItemTags.LOGS) && !InventoryCounter.isLogItemId(itemId)) {
                 continue;
             }
             Vec3d position = item.getPos();
@@ -31240,20 +31255,44 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 item.isOnGround()
             ));
         }
+        // Leaving the search box is not a pickup. Let the tracker reject a still-live
+        // out-of-bounds entity instead of interpreting a missed spatial query as removal.
+        if (trackedId != null && observations.stream().noneMatch(item -> trackedId.equals(item.entityId()))) {
+            for (Entity entity : client.world.getEntities()) {
+                if (entity instanceof ItemEntity item && item.isAlive() && trackedId.equals(item.getUuid())
+                    && !item.getStack().isEmpty()) {
+                    observations.add(new GatherTreeDropTracker.Observation(
+                        trackedId, item.getStack().getCount(),
+                        new GatherTreeDropTracker.Position(item.getX(), item.getY(), item.getZ()), true, item.isOnGround()));
+                    break;
+                }
+            }
+        }
         return List.copyOf(observations);
     }
 
-    private GatherTreeDropTracker.Update updateGatherTreeOwnedDrop(
+    private GatherTreeDropTracker.Sample updateGatherTreeOwnedDrop(
         MinecraftClient client,
+        ClientPlayerEntity player,
         GatherTreeRun run,
-        BlockPos target,
+        InventoryCounter.InventoryLogSnapshot inventory,
         long nowMs
     ) {
-        if (run == null || target == null || !run.dropTracker.armed()) {
+        if (run == null || run.currentTarget == null || !run.dropTracker.armed() || !run.breakDone) {
             return null;
         }
-        GatherTreeDropTracker.Update update = run.dropTracker.update(
-            gatherTreeLogItemObservations(client, target), nowMs);
+        // The pre-reflex inventory check and movement controller share a single tick.
+        if (run.ownedDropSample != null && run.ownedDropSampleAtMs == nowMs) return run.ownedDropSample;
+        BlockPos target = run.currentTarget;
+        run.ownedDropSample = run.dropTracker.sample(
+            run.commandId,
+            gatherTreeLogItemObservations(client, target, run.ownedDropItem, run.dropTracker.entityId()),
+            new GatherTreeDropTracker.Position(player.getX(), player.getY(), player.getZ()),
+            inventory.logsByItem().getOrDefault(run.ownedDropItem, 0),
+            nowMs
+        );
+        run.ownedDropSampleAtMs = nowMs;
+        GatherTreeDropTracker.Update update = run.ownedDropSample.tracking();
         if (update.latchedNow()) {
             run.ownedDropLatchedCount++;
             LOGGER.info(
@@ -31285,7 +31324,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (update.phase() == GatherTreeDropTracker.Phase.REJECTED && !run.ownedDropRecoveryRejected) {
             rejectGatherTreeOwnedDrop(run, target, update.reason(), nowMs);
         }
-        return update;
+        return run.ownedDropSample;
     }
 
     private ControlDecision resolveGatherTreeOwnedDropTraversal(
@@ -31420,7 +31459,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             (int) Math.floor(player.getZ())
         );
         if (GatherTreeOwnedDropTraversal.reached(playerFeet, run.ownedDropPickupCell)) {
-            if (run.ownedDropReachedAtMs == 0L) {
+            if (OwnedDropTraversal.pickupConfirmation(run.ownedDropReachedAtMs, nowMs, true)
+                == OwnedDropTraversal.PickupConfirmation.WAIT) {
                 markGatherTreeOwnedDropReached(run, targetBlock, playerFeet, nowMs, "pickup_cell");
                 return new ControlDecision(
                     lookIntentForAngles(effective, player.getYaw(), player.getPitch(), "gather_tree_collect_owned_nav3d_reached"),
@@ -31545,7 +31585,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         long nowMs,
         String reason
     ) {
-        if (run == null || run.ownedDropNav3dReachedCount > 0) {
+        if (run == null || run.ownedDropReachedAtMs > 0L) {
             return;
         }
         run.ownedDropReachedAtMs = nowMs;
@@ -37512,7 +37552,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         final Set<GridCell> abandonedDropColumns = new HashSet<>();
         final Set<GridCell> excludedAdjacentCells = new HashSet<>();
         final Set<VoxelCell> excludedBreakStances = new HashSet<>();
-        int lastVerifiedLogCount;
+        int lastTargetItemCount;
         int collectTimeouts = 0;
         int occludersBroken = 0;
         int occlusionRepositions = 0;
@@ -37620,6 +37660,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         final SideCollectStallTracker sideCollectStall =
             new SideCollectStallTracker(GATHER_TREE_SIDE_COLLECT_CHURN_STREAK, GATHER_TREE_COLLECT_PROGRESS_EPSILON);
         final GatherTreeDropTracker dropTracker = new GatherTreeDropTracker();
+        String ownedDropItem = "";
+        GatherTreeDropTracker.Sample ownedDropSample;
+        long ownedDropSampleAtMs;
         List<VoxelCell> ownedDropRoute = List.of();
         UUID ownedDropRouteEntityId = null;
         GatherTreeDropTracker.Position ownedDropRoutePosition = null;
@@ -37655,7 +37698,6 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 new GatherTreeReachableSeedFrontierSession(this.commandId);
             this.seed = seed.toImmutable();
             this.baselineLogCount = baselineLogCount;
-            this.lastVerifiedLogCount = baselineLogCount;
             this.completionInventoryLogCount = completionInventoryLogCount;
             this.completionInventoryPlankCount = completionInventoryPlankCount;
             this.baselineHealth = baselineHealth;

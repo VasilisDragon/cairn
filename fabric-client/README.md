@@ -217,6 +217,15 @@ The Java 21 examples show how to [route around a low ceiling](https://github.com
 and [find a shore with a way out](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/examples/FindShore.java).
 Cairn still reads the world, manages air, drives movement and confirms arrival.
 
+The mission brain uses [opportunity-route-planner 0.1.0](https://github.com/VasilisDragon/opportunity-route-planner/releases/tag/v0.1.0)
+to decide whether a detour is worth taking. By default a route must save at
+least 45 seconds and 15% over the direct plan. Cairn checks actual inventory
+before crediting a pickup. The [warehouse example](https://github.com/VasilisDragon/opportunity-route-planner/blob/v0.1.0/examples/warehouse.mjs)
+shows the same decision outside Minecraft.
+
+Run `npm ci` at the repository root once for the route tests. The lockfile
+pins the release archive and its integrity hash.
+
 Run these from `fabric-client/` without starting the client. The Java tests
 need the Gradle dependencies available locally or a connection to fetch them.
 
@@ -238,6 +247,7 @@ need the Gradle dependencies available locally or a connection to fetch them.
 ```powershell
 .\gradlew.bat test --tests '*Nav3DCollectCorpusTest' --tests '*FabricGazeControllerTest' --tests '*FabricLocomotionControllerTest' --tests '*FabricInteractionControllerTest'
 node --test brain/mission-world-memory.test.mjs brain/opportunity-ledger.test.mjs
+node --test brain/opportunity-route-planner.test.mjs brain/opportunity-shadow-coordinator.test.mjs
 ```
 
 ## Build and test

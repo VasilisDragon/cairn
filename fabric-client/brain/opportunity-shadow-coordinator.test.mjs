@@ -8,7 +8,7 @@ import {
   createOpportunityShadowCoordinator,
   resolveFabricOpportunityConfig,
 } from './opportunity-shadow-coordinator.js';
-import { OpportunityRoutePlanner } from './opportunity-route-planner.js';
+import { OpportunityRoutePlanner } from '@vasilisdragon/opportunity-route-planner';
 import { FabricWorldMemoryStore } from './mission-world-memory.js';
 import { VillageOpportunityTransactionController } from './village-opportunity-transaction.js';
 

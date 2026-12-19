@@ -21,7 +21,8 @@ export const BASELINE_FLOORS = Object.freeze({
   // Cairn intentionally omits the private operational harness and its tests.
   // These floors pin the complete public port so later removals fail closed.
   rootOfflineTests: 1355,
-  fabricBrainTests: 509,
+  // 13 general route-planning tests moved to opportunity-route-planner.
+  fabricBrainTests: 500,
   // 38 pathfinding and 16 local escape tests now run in voxel-pathfinding.
   fabricJUnitTests: 1981,
   paperJUnitTests: 16,

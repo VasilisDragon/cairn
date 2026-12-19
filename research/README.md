@@ -1,9 +1,15 @@
 # The bot made the pickaxe. Why did it give up?
 
-I found out people were using Cairn for their own research, which was a
-pretty cool surprise. I'd left a bunch of the test results on my machine.
-If you're building your own agent, I hope these save you a few evenings
-of watching a bot get stuck in the same spot.
+A quick thank-you to the folks behind [HimahimaAgent](https://github.com/koebiko/HimahimaAgent-release).
+I had no idea anyone had built on Cairn for a Minecraft AI competition.
+Finding your entry made my day and got me digging through the results I'd
+left on my computer. I hope these save the next person a few evenings of
+watching a bot get stuck in the same spot.
+
+If you're comparing raw actions with higher-level skills, start with
+[what the old runs can tell you](comparing-skills.md). For an example of
+a pickup that looked successful for the wrong reason, see the separate
+[Fabric experiment](owned-drop/README.md).
 
 ## Start with these two runs
 
@@ -75,7 +81,7 @@ boolean fields `1` means true and `0` means false.
 - `call_records` counts logged `llm.request` entries in `advisorCalls`.
   `failed_skill_count` is the executor's recorded count. `skill_preempted`
   and `water_tracking` count the diagnostic events `skill.preempted` and
-  `water_escape.tracking`. An absent event key in a populated counter map
+  `water_escape.tracking`. For these two counters, an absent key in a populated map
   counts as zero. One incident can generate many events.
 - `case` preserves the original retest number, including gaps. `terrain`
   and `experiment` come from the test names. `skill_runtime_ms` is the
@@ -89,6 +95,22 @@ boolean fields `1` means true and `0` means false.
   in a "gave up after N re-plans" message. This is the controller's own
   count. Reconstructing it from request or event counts can give a
   different answer.
+
+### Additional Phase 7 counters
+
+- `no_break` counts `collect.no-break` events. The collection call returned
+  while the block was still there and the inventory had not increased.
+  `no_drop` counts `collect.no-drop` events. Neither measures unique blocks.
+- `pickup_wait_ms` comes from `totalPickupWaitMs`. `path_stuck` and
+  `bad_json` count `path.stuck` and `plan.bad-json` events. A later retry
+  can still succeed.
+- `placed` counts `place_workstation.placed` events. `walk_retry` and
+  `clear_space` count `place_workstation.walk-retry` and
+  `place_workstation.clear-space`. Clearing was available in historical
+  experiments. Public placement doesn't automatically clear terrain.
+- Logging changed over the series. For `no_break`, `walk_retry` and
+  `clear_space` I preserved a blank when the event key was absent.
+  A blank alone can't establish that the behavior never occurred.
 
 ### Find the disagreement yourself
 

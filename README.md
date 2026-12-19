@@ -427,7 +427,9 @@ to automate on is outside the supported scope of this project.
 [Why did the bot give up with a pickaxe already in its inventory?](research/README.md)
 Explore 183 server log summaries, 125 matching controller reports and
 two forest run timelines. The [state machine notes](research/state-machines.md)
-suggest ways to test what survives an interruption.
+suggest ways to test what survives an interruption. For comparisons of
+raw actions and skills, see [six cases to examine](research/comparing-skills.md)
+and the [tracked item experiment](research/owned-drop/README.md).
 
 ## Testing
 

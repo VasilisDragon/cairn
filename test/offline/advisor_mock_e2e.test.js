@@ -14,6 +14,7 @@ function makeBot() {
       isInWater: false,
     },
     entities: {},
+    registry: { itemsByName: { oak_log: {} } },
     inventory: { items: () => [] },
     health: 20,
     food: 20,
@@ -207,20 +208,23 @@ test('mocked advisor e2e rejects stale accepted plans before enqueueing', async 
 
 test('mocked advisor e2e replans through the real planner after queue failure', async () => {
   const failingCall = { skill: 'collect', params: { block: 'oak_log', count: 1 } };
-  const recoveryCall = { skill: 'observe', params: {} };
+  const recoveryCall = { skill: 'collect', params: { block: 'oak_log', count: 1, maxDistance: 96 } };
   await withMockedLlm([
     JSON.stringify({ plan: [failingCall] }),
     JSON.stringify({ plan: [recoveryCall] }),
   ], async (llmCalls) => {
+    const bot = makeBot();
     const executor = new FakeExecutor(async (self) => {
       if (self.runCalls === 1) {
         self.emit('queue:failure', {
           call: failingCall,
           result: { ok: false, reason: 'no reachable oak logs' },
         });
+      } else {
+        bot.inventory.items = () => [{ name: 'oak_log', count: 1 }];
       }
     });
-    const agent = new AdvisorAgent(makeBot(), executor, {
+    const agent = new AdvisorAgent(bot, executor, {
       buildSnapshot: () => safeSnapshot(),
       maxReplans: 1,
     });

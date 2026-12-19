@@ -11,7 +11,7 @@ const QUANTITY_WORDS = Object.freeze({
   ten: 10,
 });
 
-const ITEM_GOAL_PATTERN = /\b(make|craft|get|gather|collect|obtain)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+)?(?:(?:a|an|some)\s+)?([a-z0-9_ -]+?)(?=$|[.,;:]|\s+(?:from|with|using|by|near|at|in|for|then|and|before|after|to)\b)/i;
+const ITEM_GOAL_PATTERN = /\b(make|craft|get|gather|collect|obtain)\s+(?:(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+)?(?:(?:a|an|some)\s+)?(?:minecraft:)?([a-z0-9_ -]+?)(?=$|[.,;:]|\s+(?:from|with|using|by|near|at|in|for|then|and|before|after|to)\b)/i;
 
 const ITEM_CHAIN_PROGRESS_SKILLS = new Set([
   'goto',
@@ -49,15 +49,25 @@ const PLURAL_ITEM_WORDS = new Set([
   'shears',
 ]);
 
-export function parseItemChainGoal(goal) {
+export function parseItemChainGoal(goal, itemsByName) {
   const text = String(goal || '').trim().toLowerCase();
   if (!text) return null;
   const match = text.match(ITEM_GOAL_PATTERN);
   if (!match) return null;
   const verb = match[1];
   const count = quantityFromToken(match[2]);
-  const item = normalizeItemName(match[3]);
+  let item = normalizeItemName(match[3]);
   if (!item) return null;
+  if (itemsByName) {
+    // A later step can consume the item or move it out of inventory.
+    const tail = text.slice(match.index + match[0].length);
+    if (/\b(?:and|then|before|to)\s+(?:deposit|place|store|use|consume|eat|give|drop|craft|make|smelt)\b/.test(tail)) return null;
+    const known = (name) => itemsByName instanceof Map ? itemsByName.has(name) : Object.hasOwn(itemsByName, name);
+    // Preserve exact IDs like "compass" or "cactus" before trying the singular form.
+    const exact = normalizeInventoryItemName(match[3]);
+    if (known(exact)) item = exact;
+    else if (!known(item)) return null;
+  }
   return {
     verb,
     count,
@@ -66,8 +76,7 @@ export function parseItemChainGoal(goal) {
   };
 }
 
-export function validateItemChainGoalCompletion(goal, snapshot) {
-  const itemGoal = parseItemChainGoal(goal);
+export function validateItemChainGoalCompletion(goal, snapshot, itemGoal = parseItemChainGoal(goal)) {
   if (!itemGoal) return { ok: true, itemGoal: null };
   const inventoryCounts = countSnapshotInventory(snapshot?.inventory);
   const have = inventoryCounts[itemGoal.item] || 0;
@@ -85,13 +94,17 @@ export function isItemChainGoal(goal) {
   return parseItemChainGoal(goal) !== null;
 }
 
+export function itemChainProgressIndex(calls) {
+  return calls.findIndex((call) => ITEM_CHAIN_PROGRESS_SKILLS.has(call?.skill));
+}
+
 export function validateItemChainPlanProgress(goal, plan, opts = {}) {
   const itemGoal = parseItemChainGoal(goal);
   if (!itemGoal) return { ok: true, itemGoal: null };
   const calls = Array.isArray(plan) ? plan : [];
   const composer = validateComposerItemGoalProgress(itemGoal, calls, opts);
   if (!composer.ok) return composer;
-  const progressIndex = calls.findIndex((call) => ITEM_CHAIN_PROGRESS_SKILLS.has(call?.skill));
+  const progressIndex = itemChainProgressIndex(calls);
   if (progressIndex !== -1) {
     return { ok: true, itemGoal, progressIndex };
   }

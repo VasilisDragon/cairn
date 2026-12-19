@@ -13,6 +13,7 @@ function makeBot() {
       isInWater: false,
     },
     entities: {},
+    registry: { itemsByName: { oak_log: {}, iron_pickaxe: {} } },
     inventory: { items: () => [] },
     health: 20,
     food: 20,
@@ -204,6 +205,107 @@ async function captureLogRecords(fn) {
     process.stderr.write = originalWrite;
   }
 }
+
+test('advisor replans a successful queue until the full inventory contains the requested quantity', async () => {
+  const bot = makeBot();
+  const stacks = [];
+  bot.inventory.items = () => stacks;
+  const executor = new FakeExecutor(async (self) => {
+    self.queue.shift();
+    stacks.push({ name: 'oak_log', count: 1 });
+  });
+  const collect = { skill: 'collect', params: { block: 'oak_log', count: 1 } };
+  let lastFailure;
+  const agent = new AdvisorAgent(bot, executor, {
+    // The planner's inventory summary can omit low-count stacks.
+    buildSnapshot: () => safeSnapshot({ inventory: [{ name: 'dirt', count: 64 }] }),
+    plan: async () => ({ ok: true, plan: [collect] }),
+    replan: async (_goal, _snapshot, failure) => {
+      lastFailure = failure;
+      return { ok: true, plan: [collect] };
+    },
+    maxReplans: 1,
+  });
+
+  const { value: result } = await captureLogRecords(() => agent.pursue('collect two oak logs'));
+  assert.equal(result.ok, true);
+  assert.equal(result.replans, 1);
+  assert.equal(lastFailure.skill, 'goal_completion');
+  assert.deepEqual(lastFailure.params, { targetItem: 'oak_log', targetCount: 2 });
+  assert.match(lastFailure.reason, /1\/2 in inventory/);
+});
+
+test('advisor verifies a crafting goal even when the bot has no loaded registry', async () => {
+  const bot = makeBot();
+  delete bot.registry;
+  const executor = new FakeExecutor();
+  const agent = new AdvisorAgent(bot, executor, {
+    plan: async () => ({ ok: true, plan: [{ skill: 'collect', params: { block: 'oak_log', count: 1 } }] }),
+    maxReplans: 0,
+  });
+
+  const { value: result, records } = await captureLogRecords(() => agent.pursue('make a stone pickaxe from cobblestone and sticks'));
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /stone_pickaxe incomplete: 0\/1/);
+  assert.equal(executor.runCalls, 1);
+  assert.ok(!records.some((record) => record.evt === 'goal.complete'));
+});
+
+test('advisor can complete a compound task that deposits the item it collects', async () => {
+  const executor = new FakeExecutor();
+  const agent = new AdvisorAgent(makeBot(), executor, {
+    plan: async () => ({ ok: true, plan: [
+      { skill: 'collect', params: { block: 'oak_log', count: 1 } },
+      { skill: 'deposit', params: { items: [{ name: 'oak_log' }] } },
+    ] }),
+    maxReplans: 0,
+  });
+
+  const { value: result } = await captureLogRecords(() => agent.pursue('collect an oak log and deposit it'));
+  assert.equal(result.ok, true);
+});
+
+test('advisor stops when inventory cannot be verified after the queue runs', async () => {
+  const bot = makeBot();
+  bot.registry.itemsByName.cactus = {};
+  bot.inventory.items = () => [{ name: 'cactus', count: 1 }];
+  const executor = new FakeExecutor(async () => {
+    bot.inventory.items = () => { throw new Error('inventory closed'); };
+  });
+  const agent = new AdvisorAgent(bot, executor, {
+    plan: async () => ({ ok: true, plan: [{ skill: 'collect', params: { block: 'cactus', count: 1 } }] }),
+    replan: async () => assert.fail('unreadable inventory is not a confirmed shortage'),
+  });
+
+  const { value: result } = await captureLogRecords(() => agent.pursue('collect minecraft:cactus'));
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /inventory unavailable: inventory closed/);
+});
+
+test('advisor blocks no-op item plans only when safe and the target is missing', async () => {
+  const bot = makeBot();
+  const executor = new FakeExecutor();
+  const agent = new AdvisorAgent(bot, executor, {
+    plan: async () => ({ ok: true, plan: [{ skill: 'observe', params: {} }] }),
+    maxReplans: 0,
+  });
+
+  const pursue = async (goal) => (await captureLogRecords(() => agent.pursue(goal))).value;
+  const rejected = await pursue('get an iron pickaxe');
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.reason, /plan activation rejected: .*no-op/);
+  assert.equal(executor.runCalls, 0);
+  assert.equal((await pursue('get back to camp')).ok, true);
+  bot.inventory.items = () => [{ name: 'iron_pickaxe', count: 1 }];
+  assert.equal((await pursue('get an iron pickaxe')).ok, true);
+
+  bot.inventory.items = () => [];
+  bot.health = 5;
+  const recovering = await pursue('get an iron pickaxe');
+  assert.equal(executor.runCalls, 3);
+  assert.equal(recovering.ok, false);
+  assert.match(recovering.reason, /iron_pickaxe incomplete/);
+});
 
 test('advisor turns initial planner exceptions into structured failures', async () => {
   const executor = new FakeExecutor();

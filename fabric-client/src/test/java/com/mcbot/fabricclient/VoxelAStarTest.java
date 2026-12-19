@@ -47,6 +47,31 @@ class VoxelAStarTest {
     }
 
     @Test
+    void lowCeilingBlocksBothStepUpAndReverseDrop() {
+        TestVoxelWorld world = new TestVoxelWorld(0, 1, 63, 66, 0, 0);
+        world.support(0, 63, 0);
+        world.support(1, 64, 0);
+        VoxelCell low = new VoxelCell(0, 64, 0);
+        VoxelCell high = new VoxelCell(1, 65, 0);
+        assertEquals(List.of(low, high), VoxelAStar.route(world, low, high));
+        assertEquals(List.of(high, low), VoxelAStar.route(world, high, low));
+
+        world.support(0, 66, 0); // Both endpoints still fit, but the moving head clips this block.
+        assertTrue(VoxelAStar.route(world, high, low).isEmpty());
+        assertTrue(VoxelAStar.route(world, low, high).isEmpty());
+    }
+
+    @Test
+    void dropCannotCrossAHazardAboveTheLanding() {
+        TestVoxelWorld world = new TestVoxelWorld(0, 1, 61, 66, 0, 0);
+        world.support(0, 64, 0);
+        world.support(1, 61, 0);
+        world.hazard(1, 64, 0); // Below the departing feet and above the landing head.
+
+        assertTrue(VoxelAStar.route(world, new VoxelCell(0, 65, 0), new VoxelCell(1, 62, 0)).isEmpty());
+    }
+
+    @Test
     void refusesUnsafeDropBeyondThreeBlocks() {
         TestVoxelWorld world = new TestVoxelWorld(0, 1, 58, 66, 0, 0);
         world.support(0, 63, 0);

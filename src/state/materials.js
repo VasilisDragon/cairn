@@ -396,6 +396,8 @@ export function planMiningToolProgression({
   requiredCrafts = [],
   optionalCrafts = ['iron_sword'],
   fuelTicks = DEFAULT_FUEL_TICKS,
+  woodBlock = 'oak_log',
+  smeltFuel = null,
   furnaceAccess = false,
   craftingTableAccess = false,
 } = {}) {
@@ -425,19 +427,17 @@ export function planMiningToolProgression({
 
   const requiredTools = expandRequiredToolChain(firstRequiredTools(blockedTargets), inventoryCounts);
   const toolPlans = [];
-  const baseSteps = [];
+  const woodLog = isWoodLog(woodBlock) ? woodBlock : 'oak_log';
+  const craftOptions = { recipeBook: book, registry, fuelTicks, woodLog, smeltFuel };
   let simulatedInventory = { ...inventoryCounts };
 
   for (const tool of requiredTools) {
     const planned = planToolCrafting(tool, {
+      ...craftOptions,
       inventory: simulatedInventory,
-      recipeBook: book,
-      registry,
-      fuelTicks,
       optional: false,
     });
     toolPlans.push(planned);
-    baseSteps.push(...planned.steps);
     simulatedInventory = planned.projectedInventory;
   }
 
@@ -445,29 +445,23 @@ export function planMiningToolProgression({
   for (const item of requiredCrafts || []) {
     if (!item || (simulatedInventory[item] || 0) > 0) continue;
     const planned = planToolCrafting(item, {
+      ...craftOptions,
       inventory: simulatedInventory,
-      recipeBook: book,
-      registry,
-      fuelTicks,
       optional: false,
     });
     requiredCraftPlans.push(planned);
-    baseSteps.push(...planned.steps);
     simulatedInventory = planned.projectedInventory;
   }
 
   const optionalPlans = [];
   for (const item of optionalCrafts || []) {
     const planned = planToolCrafting(item, {
+      ...craftOptions,
       inventory: simulatedInventory,
-      recipeBook: book,
-      registry,
-      fuelTicks,
       optional: true,
     });
     if (planned.ok && planned.resourceReady) {
       optionalPlans.push(planned);
-      baseSteps.push(...planned.steps);
       simulatedInventory = planned.projectedInventory;
     } else {
       optionalPlans.push({
@@ -480,10 +474,15 @@ export function planMiningToolProgression({
     }
   }
 
-  const fieldKitExpanded = addWorkstationLifecycleSteps(baseSteps, inventoryCounts, {
+  const plans = [...toolPlans, ...requiredCraftPlans, ...optionalPlans].filter(plan => plan.steps?.length);
+  const fieldKitExpanded = addWorkstationLifecycleSteps(plans, inventoryCounts, {
     furnaceAccess,
     craftingTableAccess,
+    woodLog,
+    smeltFuel,
+    fuelTicks,
   });
+  if (fieldKitExpanded.ok === false) return fieldKitExpanded;
   const steps = fieldKitExpanded.steps;
 
   return {
@@ -520,9 +519,11 @@ export function planMiningFieldKit({
   const smeltSteps = (steps || []).filter((step) => step?.action === 'smelt');
   const needsCraftingTable = !craftingTableAccess && (craftSteps.some((step) => craftRequiresTable(step.item)) || smeltSteps.length > 0);
   const needsFurnace = !furnaceAccess && smeltSteps.length > 0;
-  const stickDemand = craftSteps.reduce((sum, step) => sum + Number(step.requires?.stick || 0), 0);
-  const missingSticks = Math.max(0, stickDemand - (inventoryCounts.stick || 0));
-  const plankDemand = Math.ceil(missingSticks / 4) * 2 + (
+  const toolSteps = craftSteps.filter(step => step.item !== 'crafting_table' && step.item !== 'stick');
+  const { sticks: stickDemand, planks: toolPlanks } = futureCraftDemand(toolSteps, 0, inventoryCounts);
+  const plankFuel = smeltSteps.flatMap(step => step.fuelPlan || [])
+    .reduce((sum, fuel) => sum + (isWoodPlanks(fuel.item) ? fuel.count : 0), 0);
+  const plankDemand = plankFuel + toolPlanks + (
     needsCraftingTable && !inventoryCounts.crafting_table ? 4 : 0
   );
   const availablePlanks = woodPlankCount(inventoryCounts) + woodLogCount(inventoryCounts) * 4;
@@ -774,7 +775,7 @@ function planToolCrafting(item, opts) {
   const plankDemand = requirements.wood_planks || 0;
   const cobblestoneDemand = requirements.cobblestone || 0;
   const allowGathering = opts.optional !== true;
-  const iron = planIronIngredientDemand(ironDemand, inventory, opts.fuelTicks, { allowGathering, reservedSticks: stickDemand });
+  const iron = planIronIngredientDemand(ironDemand, inventory, opts.fuelTicks, { allowGathering, smeltFuel: opts.smeltFuel });
   const wood = planWoodSupport({ stickDemand, plankDemand }, inventory);
   const cobblestone = planCobblestoneSupport(cobblestoneDemand, inventory, { allowGathering });
   const missing = mergeCounts(
@@ -825,10 +826,11 @@ function planToolCrafting(item, opts) {
     steps.push({
       action: 'carry_or_collect',
       item: 'wood_log',
+      block: opts.woodLog,
       count: wood.collectLogs,
       reason: `${item} requires ${stickDemand} stick`,
     });
-    projected.oak_log = (projected.oak_log || 0) + wood.collectLogs;
+    projected[opts.woodLog] = (projected[opts.woodLog] || 0) + wood.collectLogs;
   }
   if (cobblestone.collectCobblestone > 0) {
     steps.push({
@@ -841,27 +843,20 @@ function planToolCrafting(item, opts) {
     projected.cobblestone = (projected.cobblestone || 0) + cobblestone.collectCobblestone;
   }
   if (iron.smeltCount > 0) {
-    const fuelPlan = planSmeltingFuel({
-      itemCount: iron.smeltCount,
-      inventory: reserveStickSupportForFuel(projected, stickDemand),
-      fuelTicks: opts.fuelTicks,
-    });
     const effectiveSmeltCount = Math.max(
       iron.smeltCount,
-      Math.min(projected.raw_iron || 0, Math.floor((fuelPlan.totalTicks || 0) / 200))
+      Math.min(projected.raw_iron || 0, Math.floor(iron.fuel.totalTicks / 200))
     );
     steps.push({
       action: 'smelt',
       input: 'raw_iron',
       output: 'iron_ingot',
       count: effectiveSmeltCount,
-      fuelPlan: fuelPlan.plan,
+      fuelPlan: [iron.fuel],
     });
     projected.raw_iron = Math.max(0, (projected.raw_iron || 0) - effectiveSmeltCount);
     projected.iron_ingot = (projected.iron_ingot || 0) + effectiveSmeltCount;
-    for (const fuel of fuelPlan.plan || []) {
-      projected[fuel.item] = Math.max(0, (projected[fuel.item] || 0) - fuel.count);
-    }
+    projected[iron.fuel.item] -= iron.fuel.count;
   }
 
   steps.push({
@@ -887,21 +882,48 @@ function planToolCrafting(item, opts) {
   };
 }
 
-function addWorkstationLifecycleSteps(steps, inventory, opts = {}) {
+function addWorkstationLifecycleSteps(plans, inventory, opts = {}) {
+  const steps = plans.flatMap(plan => plan.steps);
   const out = [];
   const projected = { ...normalizeCounts(inventory) };
   let craftingTableReady = opts.craftingTableAccess === true;
   let furnaceReady = opts.furnaceAccess === true;
 
-  for (let index = 0; index < (steps || []).length; index++) {
-    const step = steps[index];
-    if (step.action === 'smelt') ensureFurnace(index);
-    if (step.action === 'craft') {
-      if (craftRequiresTable(step.item)) ensureCraftingTable(index);
-      ensureCraftInputs(step);
+  let index = 0;
+  for (const plan of plans) {
+    const start = out.length;
+    let coalIndex = -1;
+    for (const step of plan.steps) {
+      if (step.action === 'mine' && step.item === 'coal') coalIndex = out.length;
+      if (step.action === 'smelt') {
+        ensureFurnace(index);
+        // Save a gathering trip, or budget the specific planks requested by the caller.
+        if (isWoodPlanks(opts.smeltFuel) || (coalIndex >= 0 && !opts.smeltFuel)) {
+          const fuel = sparePlankFuel(step, index);
+          if (fuel) {
+            if (coalIndex >= 0) {
+              const [coalMine] = out.splice(coalIndex, 1);
+              projected.coal -= coalMine.count;
+            }
+            step.count = Math.min(step.count, Math.floor(fuel.totalTicks / 200));
+            step.fuelPlan = [fuel];
+          }
+        }
+        const fuel = step.fuelPlan[0];
+        if (opts.smeltFuel && (fuel.item !== opts.smeltFuel || !(projected[fuel.item] >= fuel.count))) {
+          return { ok: false, reason: `insufficient or unsupported smelt fuel: ${opts.smeltFuel}`, steps: [] };
+        }
+      }
+      if (step.action === 'craft') {
+        if (craftRequiresTable(step.item)) ensureCraftingTable(index);
+        ensureCraftInputs(step);
+      }
+      out.push(step);
+      applyProgressionStep(projected, step);
+      index++;
     }
-    out.push(step);
-    applyProgressionStep(projected, step);
+    plan.steps = out.slice(start);
+    plan.projectedInventory = sortCounts(projected);
   }
 
   return { steps: out, projectedInventory: sortCounts(projected) };
@@ -909,7 +931,8 @@ function addWorkstationLifecycleSteps(steps, inventory, opts = {}) {
   function ensureCraftingTable(stepIndex = 0) {
     if (craftingTableReady) return;
     if ((projected.crafting_table || 0) < 1) {
-      ensurePlanks(4 + futurePlankEquivalentDemand(steps, stepIndex), 'crafting_table plus pending tool crafts require plank-equivalent supplies');
+      const pending = futureCraftDemand(steps, stepIndex, projected);
+      ensurePlanks(4 + pending.planks, 'crafting_table plus pending tool crafts require plank-equivalent supplies');
       const craftTable = {
         action: 'craft',
         item: 'crafting_table',
@@ -938,6 +961,36 @@ function addWorkstationLifecycleSteps(steps, inventory, opts = {}) {
     if (requires.wood_planks > 0) ensurePlanks(requires.wood_planks, `${step.item} requires plank support`);
   }
 
+  function sparePlankFuel(step, stepIndex) {
+    const pending = futureCraftDemand(steps, stepIndex, projected);
+    // A recipe can spend a different plank species than the aggregate wood budget predicts.
+    const woodTypes = new Set(Object.keys(projected).filter(isWoodPlanks));
+    for (const log of Object.keys(projected).filter(isWoodLog)) woodTypes.add(planksNameForLog(log));
+    if (woodTypes.size > 1 && (pending.planks || out.some(s => s.requires?.wood_planks))) return null;
+    // The provisional coal batch can include extra ore beyond the planned crafts.
+    const needed = Math.min(step.count, pending.ingots - (projected.iron_ingot || 0));
+    const tablePlanks = craftingTableReady || projected.crafting_table ? 0 : 4;
+    const spare = woodPlankCount(projected) + 4 * woodLogCount(projected) - pending.planks - tablePlanks;
+    if (spare <= 0) return null;
+    const wood = Object.keys(projected).filter(name => projected[name] > 0).sort();
+    for (const source of [...wood.filter(isWoodPlanks), ...wood.filter(isWoodLog)]) {
+      const item = isWoodLog(source) ? planksNameForLog(source) : source;
+      if (opts.smeltFuel && opts.smeltFuel !== item) continue;
+      if (item === 'crimson_planks' || item === 'warped_planks') continue;
+      const fuel = singleFuelFor(item, needed, opts.fuelTicks);
+      if (!fuel || fuel.count > spare) continue;
+      if (pending.sticks) ensureSticks(pending.sticks, 'reserve sticks for pending tool crafts');
+      const missing = fuel.count - (projected[item] || 0);
+      if (missing > 0) {
+        const logs = Math.ceil(missing / 4);
+        if (!isWoodLog(source) || logs > projected[source]) continue;
+        craftPlanks(source, logs, 'use spare wood for smelting');
+      }
+      return fuel;
+    }
+    return null;
+  }
+
   function ensureSticks(count, reason) {
     const needed = positiveInteger(count, 1);
     const missing = Math.max(0, needed - (projected.stick || 0));
@@ -964,16 +1017,20 @@ function addWorkstationLifecycleSteps(steps, inventory, opts = {}) {
       const missing = needed - woodPlankCount(projected);
       const recipeCount = Math.min(projected[logName] || 0, Math.ceil(missing / 4));
       if (recipeCount <= 0) return;
-      const craftPlanks = {
-        action: 'craft',
-        item: planksNameForLog(logName),
-        count: recipeCount,
-        requires: { [logName]: recipeCount },
-        reason,
-      };
-      out.push(craftPlanks);
-      applyProgressionStep(projected, craftPlanks);
+      craftPlanks(logName, recipeCount, reason);
     }
+  }
+
+  function craftPlanks(logName, recipeCount, reason) {
+    const craft = {
+      action: 'craft',
+      item: planksNameForLog(logName),
+      count: recipeCount,
+      requires: { [logName]: recipeCount },
+      reason,
+    };
+    out.push(craft);
+    applyProgressionStep(projected, craft);
   }
 
   function ensureFurnace(stepIndex = 0) {
@@ -1038,6 +1095,7 @@ function addWorkstationLifecycleSteps(steps, inventory, opts = {}) {
     const collectWood = {
       action: 'carry_or_collect',
       item: 'wood_log',
+      block: opts.woodLog,
       count: collectLogs,
       reason,
     };
@@ -1046,21 +1104,25 @@ function addWorkstationLifecycleSteps(steps, inventory, opts = {}) {
   }
 }
 
-function futurePlankEquivalentDemand(steps, startIndex) {
-  let demand = 0;
+function futureCraftDemand(steps, startIndex, inventory) {
+  let planks = 0;
+  let sticks = 0;
+  let ingots = 0;
   for (let i = startIndex; i < (steps || []).length; i++) {
     const step = steps[i];
     if (step?.action !== 'craft') continue;
     const requires = step.requires || {};
-    demand += Number(requires.wood_planks || 0);
-    demand += Math.ceil(Math.max(0, Number(requires.stick || 0)) / 4) * 2;
+    planks += Number(requires.wood_planks || 0);
+    sticks += Number(requires.stick || 0);
+    ingots += Number(requires.iron_ingot || 0);
   }
-  return demand;
+  planks += Math.ceil(Math.max(0, sticks - (inventory.stick || 0)) / 4) * 2;
+  return { planks, sticks, ingots };
 }
 
 function applyProgressionStep(inventory, step) {
   if (step.action === 'carry_or_collect' && step.item === 'wood_log') {
-    inventory.oak_log = (inventory.oak_log || 0) + positiveInteger(step.count, 1);
+    inventory[step.block] = (inventory[step.block] || 0) + positiveInteger(step.count, 1);
     return;
   }
   if (step.action === 'collect' && step.item) {
@@ -1107,31 +1169,37 @@ function planIronIngredientDemand(ingotCount, inventory, fuelTicks, opts = {}) {
   const missingRawIron = Math.max(0, ingotsToCreate - haveRaw);
   const collectRawIron = allowGathering ? missingRawIron : 0;
   const smeltCount = ingotsToCreate;
-  const fuelInventory = reserveStickSupportForFuel(inventory, opts.reservedSticks);
-  if (collectRawIron > 0) fuelInventory.raw_iron = (fuelInventory.raw_iron || 0) + collectRawIron;
-  const fuel = planSmeltingFuel({ itemCount: smeltCount, inventory: fuelInventory, fuelTicks });
-  const missingFuelTicks = fuel.ok ? 0 : (fuel.missingTicks || 0);
-  const collectFuelCoal = allowGathering ? Math.ceil(missingFuelTicks / fuelTicksForItem('coal', fuelTicks)) : 0;
+  // A progression smelt loads just one fuel. Defer wood until workstation costs are known.
+  let fuel = Object.keys(inventory)
+    .filter(name => opts.smeltFuel
+      ? name === opts.smeltFuel && !isWoodPlanks(name)
+      : name !== 'stick' && !isWoodLog(name) && !isWoodPlanks(name))
+    .map(name => singleFuelFor(name, smeltCount, fuelTicks))
+    .filter(row => row && row.count <= inventory[row.item])
+    .sort((a, b) => a.totalTicks - b.totalTicks || a.count - b.count || a.item.localeCompare(b.item))[0];
+  let collectFuelCoal = 0;
+  if (smeltCount && !fuel && allowGathering) {
+    fuel = singleFuelFor('coal', smeltCount, fuelTicks) || singleFuelFor('coal', smeltCount);
+    collectFuelCoal = Math.max(0, fuel.count - (inventory.coal || 0));
+  }
   const missing = {
     ...(allowGathering ? {} : { raw_iron: missingRawIron }),
-    ...(allowGathering ? {} : { fuel_ticks: missingFuelTicks }),
+    ...(fuel ? {} : { fuel_ticks: smeltCount * 200 }),
   };
   return {
     smeltCount,
     collectRawIron,
     collectFuelCoal,
+    fuel,
     missing: sortCounts(missing),
   };
 }
 
-function reserveStickSupportForFuel(inventory, stickCount) {
-  const fuelInventory = normalizeCounts(inventory);
-  consumeStickSupport(fuelInventory, stickCount);
-  delete fuelInventory.stick;
-  for (const name of Object.keys(fuelInventory)) {
-    if (isWoodLog(name) || isWoodPlanks(name)) delete fuelInventory[name];
-  }
-  return fuelInventory;
+function singleFuelFor(item, smeltCount, fuelTicks) {
+  const burnTicks = fuelTicksForItem(item, fuelTicks);
+  if (burnTicks <= 0 || smeltCount <= 0) return null;
+  const count = Math.ceil(smeltCount * 200 / burnTicks);
+  return { item, count, burnTicks, totalTicks: count * burnTicks };
 }
 
 function planWoodSupport({ stickDemand = 0, plankDemand = 0 } = {}, inventory = {}) {
@@ -1313,7 +1381,7 @@ function craftRequiresTable(item) {
 }
 
 function planksNameForLog(name) {
-  const text = String(name || '');
+  const text = String(name || '').replace(/^stripped_/, '');
   if (text.endsWith('_log')) return text.replace(/_log$/, '_planks');
   if (text.endsWith('_wood')) return text.replace(/_wood$/, '_planks');
   if (text.endsWith('_stem')) return text.replace(/_stem$/, '_planks');

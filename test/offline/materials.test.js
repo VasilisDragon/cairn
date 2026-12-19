@@ -268,7 +268,6 @@ test('mining tool progression plans iron upgrade before blocked gold and diamond
   assert.deepEqual(plan.requiredToolPlans[0].requires, { iron_ingot: 3, stick: 2 });
   assert.deepEqual(plan.steps.map((step) => `${step.action}:${step.item || step.input || step.block}`), [
     'mine:raw_iron',
-    'mine:coal',
     'carry_or_collect:wood_log',
     'carry_or_collect:wood_log',
     'craft:oak_planks',
@@ -277,8 +276,8 @@ test('mining tool progression plans iron upgrade before blocked gold and diamond
     'collect:cobblestone',
     'craft:furnace',
     'place_workstation:furnace',
-    'smelt:raw_iron',
     'craft:stick',
+    'smelt:raw_iron',
     'craft:iron_pickaxe',
   ]);
   assert.deepEqual(plan.steps[0], {
@@ -332,9 +331,10 @@ test('mining tool progression expands from empty inventory through table, stone,
     'craft:iron_pickaxe',
   ]);
   assert.equal(plan.steps.find((step) => step.action === 'collect' && step.item === 'cobblestone')?.count, 11);
+  assert.equal(plan.fieldKit.recommendedCarry.wood_log, 3);
   assert.deepEqual(plan.projectedInventory, {
     iron_pickaxe: 1,
-    oak_planks: 5,
+    oak_planks: 1,
     stick: 2,
     stone_pickaxe: 1,
     wooden_pickaxe: 1,
@@ -406,6 +406,87 @@ test('mining tool progression adds optional iron sword when surplus raw iron and
     stick: 1,
     stone_pickaxe: 1,
   });
+});
+
+test('iron smelting uses only spare matching planks after reserving future tool sticks', () => {
+  const plan = planMiningToolProgression({
+    oreTargets: ['diamond_ore'],
+    inventory: { stone_pickaxe: 1, raw_iron: 3, spruce_log: 1 },
+    craftingTableAccess: true,
+    furnaceAccess: true,
+    registry,
+  });
+
+  assert.deepEqual(plan.steps.map(step => step.item || step.action), [
+    'spruce_planks', 'stick', 'smelt', 'iron_pickaxe',
+  ]);
+  assert.deepEqual(plan.steps.find(step => step.action === 'smelt').fuelPlan, [
+    { item: 'spruce_planks', count: 2, burnTicks: 300, totalTicks: 600 },
+  ]);
+  assert.deepEqual(plan.projectedInventory, { iron_pickaxe: 1, stone_pickaxe: 1, stick: 2 });
+  assert.equal(plan.fieldKit.plankDemand, 4);
+  assert.equal(plan.fieldKit.execution.selfContainedInFieldReady, true);
+});
+
+test('iron smelting retains coal when planks are reserved, incompatible or short', () => {
+  for (const supplies of [
+    { oak_planks: 6 }, // table and stick recipe
+    { crafting_table: 1, oak_planks: 3 },
+    { crafting_table: 1, birch_planks: 1, oak_planks: 3 }, // only oak can supply the stick recipe
+    { crafting_table: 1, stick: 2, spruce_planks: 1, oak_planks: 1 },
+    { crafting_table: 1, stick: 2, warped_planks: 2 },
+    { crafting_table: 1, stick: 2, bamboo: 6, bowl: 3 }, // enough total heat, two fuel types
+  ]) {
+    const plan = planMiningToolProgression({
+      oreTargets: ['diamond_ore'],
+      inventory: { stone_pickaxe: 1, raw_iron: 3, ...supplies },
+      furnaceAccess: true,
+      registry,
+    });
+
+    assert.deepEqual(plan.steps.filter(step => step.action === 'mine').map(step => step.item), ['coal']);
+    assert.equal(plan.steps.some(step => step.action === 'carry_or_collect'), false);
+    assert.equal(plan.steps.find(step => step.action === 'smelt').fuelPlan[0].item, 'coal');
+    assert.equal(plan.projectedInventory.iron_pickaxe, 1);
+  }
+});
+
+test('explicit fuel determines the gathering trip and batch size even with other fuel on hand', () => {
+  const options = {
+    oreTargets: ['diamond_ore'],
+    inventory: { stone_pickaxe: 1, raw_iron: 8, charcoal: 1, oak_planks: 2, stick: 2 },
+    craftingTableAccess: true,
+    furnaceAccess: true,
+    optionalCrafts: [],
+    registry,
+  };
+  const coal = planMiningToolProgression({ ...options, smeltFuel: 'coal' });
+  assert.deepEqual(coal.steps.filter(step => step.action === 'mine').map(step => step.item), ['coal']);
+  assert.equal(coal.steps.find(step => step.action === 'smelt').fuelPlan[0].item, 'coal');
+  const planks = planMiningToolProgression({ ...options, smeltFuel: 'oak_planks' });
+  assert.equal(planks.steps.some(step => step.action === 'mine'), false);
+  assert.equal(planks.steps.find(step => step.action === 'smelt').count, 3);
+  assert.equal(planks.projectedInventory.raw_iron, 5);
+  assert.equal(planks.projectedInventory.charcoal, 1);
+});
+
+test('plank fuel covers both iron crafts and reserves sticks before smelting extra ore', () => {
+  const plan = planMiningToolProgression({
+    oreTargets: ['diamond_ore'],
+    inventory: { stone_pickaxe: 1, raw_iron: 8, stick: 2, oak_planks: 6 },
+    craftingTableAccess: true,
+    furnaceAccess: true,
+    registry,
+  });
+
+  const smelt = plan.steps.find(step => step.action === 'smelt');
+  assert.equal(plan.steps.some(step => step.action === 'mine'), false);
+  assert.equal(smelt.count, 6);
+  assert.deepEqual(smelt.fuelPlan, [{ item: 'oak_planks', count: 4, burnTicks: 300, totalTicks: 1200 }]);
+  assert.equal(plan.projectedInventory.iron_pickaxe, 1);
+  assert.equal(plan.projectedInventory.iron_sword, 1);
+  assert.equal(plan.projectedInventory.raw_iron, 2);
+  assert.equal(plan.projectedInventory.stick, 3);
 });
 
 test('mining tool progression treats any wood planks as stick support', () => {

@@ -183,7 +183,6 @@ test('snapshot can include compact mining progression for advisor planning when 
   assert.deepEqual(snapshot.miningProgression.requiredTools, ['iron_pickaxe']);
   assert.deepEqual(snapshot.miningProgression.steps.map((step) => `${step.action}:${step.item || step.input}`), [
     'mine:raw_iron',
-    'mine:coal',
     'carry_or_collect:wood_log',
     'carry_or_collect:wood_log',
     'craft:oak_planks',
@@ -192,8 +191,8 @@ test('snapshot can include compact mining progression for advisor planning when 
     'collect:cobblestone',
     'craft:furnace',
     'place_workstation:furnace',
-    'smelt:raw_iron',
     'craft:stick',
+    'smelt:raw_iron',
     'craft:iron_pickaxe',
   ]);
   assert.deepEqual(snapshot.miningProgression.optional[0], {

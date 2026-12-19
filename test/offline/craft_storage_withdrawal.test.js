@@ -225,6 +225,24 @@ test('craft stages missing ingredients for the full requested craft count', asyn
   assert.equal(craftedCount, 2);
 });
 
+test('craft chooses four sticks from planks when bamboo is also available', async () => {
+  const items = ['bamboo', 'oak_planks'].map(name => ({
+    name, type: TEST_REGISTRY.itemsByName[name].id, count: 2,
+  }));
+  let sticks = 0;
+  const bot = makeBot({
+    inventory: { items: () => items },
+    recipesFor: id => TEST_REGISTRY.recipes[id].filter(recipe =>
+      items.some(item => item.type === recipe.inShape[0][0])),
+    craft: async (recipe, count) => { sticks += recipe.result.count * count; },
+  });
+
+  const result = await runCraft(bot, { item: 'stick', count: 1 }, ctx(createEmptyWorldModel()));
+
+  assert.equal(result.ok, true);
+  assert.equal(sticks, 4);
+});
+
 test('craft recursively crafts dependency ingredients from known storage', async () => {
   const plankRecipe = makeRecipe();
   const stickRecipe = makeStickRecipe();

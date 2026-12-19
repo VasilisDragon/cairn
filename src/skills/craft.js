@@ -610,10 +610,12 @@ function compareRecipeFit(a, b) {
     || a.directMissing - b.directMissing
     || b.directAvailable - a.directAvailable
     || a.derivedMissing - b.derivedMissing
+    || b.stickYield - a.stickYield
     || a.key.localeCompare(b.key);
 }
 
 function recipeFitScore(recipe, registry, inventory = {}, craftCount = 1) {
+  const output = recipeOutput(recipe, registry);
   const requirements = multiplyCounts(recipeRequirements(recipe, registry), craftCount);
   let unmet = 0;
   let directMissing = 0;
@@ -634,7 +636,8 @@ function recipeFitScore(recipe, registry, inventory = {}, craftCount = 1) {
     directMissing,
     derivedMissing,
     directAvailable,
-    key: recipeKey(recipe, registry),
+    stickYield: output?.name === 'stick' ? output.count : 0,
+    key: recipeKey(recipe, registry, output),
   };
 }
 
@@ -656,8 +659,7 @@ function woodSourcesForPlanks(name) {
   return [`${base}_log`, `${base}_wood`];
 }
 
-function recipeKey(recipe, registry) {
-  const output = recipeOutput(recipe, registry);
+function recipeKey(recipe, registry, output) {
   return String(recipe?.id || recipe?.name || `${output?.name || 'unknown'}:${JSON.stringify(recipeRequirements(recipe, registry))}`);
 }
 

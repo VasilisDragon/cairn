@@ -422,6 +422,13 @@ the unwrapped action path. There is no override flag. Running this
 module against a server you do not own or have explicit authorization
 to automate on is outside the supported scope of this project.
 
+## Research notes and run data
+
+[Why did the bot give up with a pickaxe already in its inventory?](research/README.md)
+Explore 183 server log summaries, 125 matching controller reports and
+two forest run timelines. The [state machine notes](research/state-machines.md)
+suggest ways to test what survives an interruption.
+
 ## Testing
 
 ```bash

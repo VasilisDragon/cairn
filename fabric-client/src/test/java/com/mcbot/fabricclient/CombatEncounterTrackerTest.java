@@ -176,6 +176,18 @@ class CombatEncounterTrackerTest {
         assertEquals(1, tracker.tick(7500, 1, true, true, target("other", 0, 12, 20),
             java.util.List.of(new CombatEncounterTracker.Damage("zombie", 0))).damageProgressCount());
     }
+    @Test void finalHitCountsOnceWhenTheLastHostileDisappearsOnHandoff() {
+        var tracker = new CombatEncounterTracker();
+        engage(tracker, 0, target("zombie", 0, 3, 20));
+        tracker.attackApplied("zombie", 20, 100);
+        var lethal = java.util.List.of(new CombatEncounterTracker.Damage("zombie", 0));
+        var handoff = tracker.tick(200, 0, false, false, null, lethal);
+        assertEquals("applied_attack_damage", handoff.progress());
+        assertEquals(0, handoff.noProgressMs());
+        assertEquals(1, handoff.damageProgressCount());
+        assertEquals(1, tracker.tick(250, 0, false, false, null, lethal).damageProgressCount());
+        assertEquals(0, tracker.tick(200 + CombatEncounterTracker.CLEAR_MS, 0, false, false, null).trackedTargets());
+    }
     @Test void UnappliedOrUnknownDeathObservationDoesNotCreditProgress() {
         var tracker = new CombatEncounterTracker();
         still(tracker, 0);

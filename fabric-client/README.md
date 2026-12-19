@@ -31,8 +31,8 @@ integrated singleplayer.
 - **Gathering** — log/tree harvesting with reachable-target selection.
 - **Crafting & smelting** — 2×2 and 3×3 recipes, furnace control, charcoal.
 - **Block interaction** — break / place with reach/occlusion handling and tool selection.
-- **Survival reflex** — auto-eat plus a fast-loop guard that preempts normal control.
-- **Combat reflex** — fair-play mob combat: engage a single weak hostile, flee creepers/groups, turn-rate-limited aim.
+- **Survival reflex** — eat, surface when air runs low, then look for a connected route to dry land.
+- **Combat reflex** — fight or flee based on health, equipment, the selected threat and group size. See the [survival and combat field notes](field-notes.md) for controlled runs and limits.
 - **Motion authority** — a single writer for movement, look, and interaction, with smoothed route following and replay-pinned baselines.
 - **Descent & recovery** — mine-through descent, controlled safe-fall, fluid-breach sealing, a mining-workspace lifecycle, and canonical surface return.
 - **Spatial memory** — trajectory-retrace returns, a mined-region atlas, and per-world memory that survives across commands.

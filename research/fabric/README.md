@@ -56,7 +56,8 @@ compares four baseline timeouts with thirteen selected controls after
 the [crafting](../../docs/fabric-mission-continuity.md) and
 [furnace](../../docs/fabric-phase-a-recovery.md) changes. Each task had
 its own before and after builds. These restored, scripted worlds are
-separate from the fresh worlds above.
+separate from the fresh worlds above. An [earlier placement test](../../fabric-client/field-notes.md#did-the-bot-interact-with-the-right-block)
+checks whether the bot can put a furnace beside an interactive block.
 
 Ten tasks finished. The other three correctly refused an inventory change
 when storage was full or every source was protected. The positive cases
@@ -104,3 +105,31 @@ crafting table. Check for three iron ingots or one charcoal.
 These are selected observations, including reruns after a crafting setup
 expired and a furnace observer missed a transition. They describe the
 conditions for comparable tests. The original worlds and raw logs are omitted.
+
+## Returning to the mine after replacing a tool
+
+In an August 2026 Fabric build, the bot returned to its crafting table and
+made a replacement stone pickaxe. Then it rejected a target 12 blocks due
+east of the tunnel end as `target_not_cardinal`. It was still at the table.
+The target only lined up from the saved end of the tunnel.
+
+I tested the [workspace round trip](../state-machines.md#a-proposed-model-for-the-workspace-round-trip)
+and the search for a new mining lane in separate, controlled worlds.
+Before the changes, the bot reported `plane_exhausted` four times in a row
+in both the open and blocked layouts. These observations come from
+archived summaries of experimental builds. They are outside both CSVs.
+To compare another build, log the player's position when it chooses
+the next lane. Crafting a pickaxe at the table proves only half the trip.
+
+| Controlled setup | What happened after the changes |
+| --- | --- |
+| Require a new pickaxe before continuing east | The bot followed a 49-cell trail back to the same table, crafted one pickaxe and returned to the saved tunnel end. Only then did the original command select the eastbound lane. |
+| Leave one level route from the workspace at Y=16 to a 12-cell iron lane | The search expanded 49 cells to find a six-cell route with two turns. The bot collected all three raw iron drops, smelted them and crafted an iron pickaxe. |
+| Seal both candidate exits in a copy of that setup | The search returned `no_safe_connector` once. The bot made no progress, broke no blocks and left the recorded trail intact. |
+
+**What happened in fresh worlds?** In five separate August attempts, three
+finished gathering wood and only one entered iron mining. That one rejected
+the connection after 24 search expansions, within the limits of eight route
+cells and 128 expansions. None completed the mission and no deaths were
+observed. The successful connection and the return to the tunnel after
+crafting a pickaxe were seen only in the controlled tests.

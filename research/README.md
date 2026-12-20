@@ -12,7 +12,10 @@ CSVs without installing Minecraft or calling a model.
 | Which iron pickaxe runs counted? | [Follow all 28 attempts](../reports/overnight-phase2/iron-tier-reliability.md#follow-all-28-attempts) and see why five successes qualified. |
 | Did a valid reply get the bot unstuck? | Join [857 requests](mineflayer/advisor-calls.csv) to [mission outcomes](#did-the-next-accepted-reply-get-the-bot-unstuck). Compare [five advisor decisions](../reports/README.md#advisor-calibration). |
 | Did the bot start in the right place? | Of [840 navigation attempts](navigation/README.md), 400 had start logs. All 190 starts over 20 blocks off target failed. See also [which shaft trials count](navigation/README.md#which-shaft-trials-count). |
+| What does a 158/160 navigation result tell us? | [See which routes qualified](navigation/README.md#which-routes-made-it-into-the-test) and why three worlds ran out of eligible routes. |
 | Where did the Fabric missions stop? | Compare [30 fresh-world attempts](fabric/README.md) with [17 controlled workstation cases](fabric/README.md#seventeen-controlled-workstation-cases). |
+| What did the bot actually hit? | [Check the first block in sight](../fabric-client/field-notes.md#did-the-bot-interact-with-the-right-block) and see why a successful click still needs verification. |
+| Can the bot find its way back after replacing a pickaxe? | [Follow a 49-cell trail](fabric/README.md#returning-to-the-mine-after-replacing-a-tool) and compare the controlled tests with five fresh worlds. |
 | Did the bot pick up the right log? | Follow a [tracked drop](owned-drop/README.md) and [a detour the bot abandoned](route-commitment/README.md). Both studies include synthetic Java examples. |
 | Can the bot trust a late suggestion? | Try [two reply timings](strategy/README.md#try-both-timings) or [record a disagreement](strategy/README.md#passive-comparison) without changing the plan. |
 | How did eight eyes become sixteen? | [Score six saved replies](strategy/README.md#six-case-strategy-replay) under the original and corrected inventory rules. |

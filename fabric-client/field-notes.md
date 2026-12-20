@@ -12,7 +12,8 @@ from individual runs. A correct refusal can still mean the bot failed its task.
 
 ## Recreating the conditions
 
-Use a disposable world and the [local stub](brain/fabric-brain-stub.js).
+For the survival and descent tests, use a disposable world and the
+[local stub](brain/fabric-brain-stub.js).
 Start each case at full health and food in Survival, with natural mob spawning
 off for the controlled Normal runs. Keep damage enabled. Record the setup,
 health, input state, position, command ID and deadline alongside the client log.
@@ -120,6 +121,34 @@ recorded trail, two safe cells and a safe transition in each direction.
   8.5 seconds. The bot rejected the return with `descent_rejoin_timeout`.
 * Interrupt an active return with another contained threat, then remove it.
   The bot arrived once with 18.768 s left of the original 20 s return budget.
+
+## Did the bot interact with the right block?
+
+**Gathering wood.** In May 2026 I restored the same single-player world
+between attempts. A model chose the gathering goal and Java broke the blocks.
+The original three runs each gathered five logs. So did all three final
+runs after I added a [line-of-sight check](src/main/java/com/mcbot/fabricclient/BlockBreakController.java).
+The check allowed the bot to break only the first block in its line of
+sight. Each final run cleared two obstructions to reach the logs behind them.
+
+Record the intended block, the first block hit by a ray from the player's
+eyes, the block actually broken and the inventory change. A preliminary run
+collected only three of five logs after two repositions and one abandoned
+target. Even the last five-log run had a pickup timeout.
+
+**Placing a furnace.** In a May test with the local stub, I gave the bot
+one furnace and put a crafting table beside the only valid support.
+After fixing a misplaced support in the setup, I saw the bot release
+sneak too soon on two attempts.
+In one, the final aim correction cleared it. The fix applied the chosen
+input immediately and [kept sneak held](src/main/java/com/mcbot/fabricclient/PlaceWorkstationExecutor.java)
+through that correction.
+
+In the passing run, the interaction reported success 102 ms after the
+sneak request. At 405 ms the client verified a furnace at the intended
+spot and an inventory count that fell from one to zero. No screen opened.
+For the separate problem of [opening an existing furnace](../research/fabric/README.md#seventeen-controlled-workstation-cases),
+check what the player has in hand.
 
 ## What remains open
 

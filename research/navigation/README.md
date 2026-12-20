@@ -105,10 +105,36 @@ near the 0.8-block waypoint threshold. Its sample windows had all reached
 the 240-sample cap, so the earliest retained point cannot establish where
 those attempts started.
 
-In a separate May 30 check, two worlds completed two passes each, with
-158 successes across 160 attempts. Three other worlds produced only 16, 5
-and 0 cases before sampling failed. A result on completed worlds alone
-hides how hard it was to generate the tasks. Those runs are outside the CSV.
+## Which routes made it into the test?
+
+On May 30, 2026, the Fabric client reached the goal on **158 of 160
+attempts** in four complete passes. The sampler also rejected **446
+candidates** during those passes. Only two of five worlds supplied a full set
+of 40 routes. This separate check used restored single-player worlds
+without a model. The figures come from an archived run summary and are
+outside the [May 29 CSV](attempts.csv).
+
+Each row gives counts **per pass**. Worlds A and B each produced the
+same counts on two passes. The last four columns explain the exclusions.
+
+| World | Goals reached / routes tried | Excluded | Blocked or unreachable | Water or hazard | Invalid start | Probe error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A (twice) | 40/40 | 93 | 82 | 6 | 5 | 0 |
+| B (twice) | 39/40 | 130 | 106 | 17 | 7 | 0 |
+| C | 16/16 | 197 | 152 | 41 | 1 | 3 |
+| D | 5/5 | 56 | 39 | 13 | 3 | 1 |
+| E | No routes | — | — | — | — | — |
+
+For the complete passes, `2 × (40 + 39) = 158` goals reached and
+`2 × (93 + 130) = 446` candidates excluded. Both failures were the
+same route in B. On route 25 the bot stalled at the waypoint threshold
+on a rise of at least two blocks, 1.8 blocks from the goal.
+
+In C, D and E the sampler exhausted 40 tries to find the next eligible
+route, stopping at cases 17, 6 and 1 respectively. The summary gives no
+exclusion counts for E. The 158/160 result describes repeated attempts
+on screened routes in A and B. It cannot tell us how often the bot
+would reach a randomly chosen destination.
 
 ## Reading the file
 

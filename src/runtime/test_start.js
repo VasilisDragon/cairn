@@ -24,16 +24,23 @@ function inspectLanding(bot, target, arrival) {
   if (!atTarget(position, target)) return { ...result, reason: 'wrong_position' };
   if (!result.onGround || bot.entity.isInWater || bot.entity.isInLava) return { ...result, reason: 'not_settled' };
 
-  const block = p => bot.blockAt(p, false);
-  const safe = b => b && !UNSAFE.has(b.name) && !b.getProperties?.().waterlogged;
-  const clear = b => safe(b) && b.boundingBox === 'empty';
+  return { ...result, ...inspectTestTerrain(position.floored(), p => bot.blockAt(p, false)) };
+}
+
+export function isDryTestBlock(b) {
+  return b && !UNSAFE.has(b.name) && !b.getProperties?.().waterlogged;
+}
+
+// A fixture can check the terrain before teleporting. The bot still needs to
+// observe its own landing and repeat these checks after the move.
+export function inspectTestTerrain(feet, block) {
+  const clear = b => isDryTestBlock(b) && b.boundingBox === 'empty';
   // Fences and walls also report a block bounding box, but rise 1.5 blocks.
-  const floor = b => safe(b) && b.boundingBox === 'block' && !b.name.endsWith('_leaves')
+  const floor = b => isDryTestBlock(b) && b.boundingBox === 'block' && !b.name.endsWith('_leaves')
     && b.shapes?.every(shape => shape[4] <= 1)
     && b.shapes.some(([x, , z, x2, y2, z2]) => x === 0 && z === 0 && x2 === 1 && y2 === 1 && z2 === 1);
   const standable = p => floor(block(p.offset(0, -1, 0))) && clear(block(p)) && clear(block(p.offset(0, 1, 0)));
-  const feet = position.floored();
-  result.support = block(feet.offset(0, -1, 0))?.name ?? null;
+  const result = { support: block(feet.offset(0, -1, 0))?.name ?? null };
   if (!standable(feet)) return { ...result, reason: 'unsafe_landing' };
 
   // Check the head sweep as well as the destination when stepping up or down.

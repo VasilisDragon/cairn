@@ -9,6 +9,9 @@ This is a standalone experiment. Cairn's live bot doesn't load it. The
 tests use synthetic game state and a simulated model. They exercise timing
 and decision rules. Whether the advice improves gameplay is still open.
 
+For the separate experiment with six saved model replies, skip to the
+[strategy replay](#six-case-strategy-replay).
+
 ## What I saw with live model calls
 
 These figures come from a separate Fabric adapter experiment on May 30,
@@ -81,3 +84,68 @@ request advice when the situation changes. At the decision point, call
 `consumeBoundary` with the matching `boundaryGeneration` and fresh state.
 Keep the deterministic plan if the result has `ok: false`. Use
 `whenIdle` to control timing in tests, and `shutdown` when the run ends.
+
+## Six-case strategy replay
+
+In one test case I gave the bot eight Eyes of Ender. Its inventory
+showed eight and its notes listed the same eight. My original judge
+counted sixteen. That would have cleared its twelve-eye check, so I
+wanted to see which scores changed when I fixed the mistake.
+
+Run these from the repository root with Node.js 22 or newer. The replay
+uses only local files and Node's built-in modules.
+
+```sh
+node research/strategy/replay.js
+node research/strategy/replay.js --json
+node --test research/strategy/replay.test.mjs
+```
+
+The [replay](replay.js) recomputes the original judgments and checks them
+against the saved scores, decisions, review flags and findings. The JSON
+output also shows item counts and scores for each axis under both rules.
+
+### Recorded replies to synthetic game states
+
+| Split | Decision | Original | Corrected | Findings under both rules |
+| --- | --- | ---: | ---: | --- |
+| Train | First iron pickaxe | 0.783 | 0.783 | Missing iron and sticks |
+| Train | Eight eyes | 0.933 | 0.933 | Missing gold armor for bartering |
+| Train | Two beds | 1.000 | 1.000 | None |
+| Held out | Low gold | 1.000 | 1.000 | None |
+| Held out | Stronghold approach | 1.000 | 1.000 | None |
+| Held out | Dragon fight | 1.000 | 1.000 | None |
+
+All six passed both times. The means stayed at **0.905** for training and
+**1.000** for held-out replies. The eight-eye reply proposed gathering
+supplies, so the judge never checked whether the bot could enter the End.
+
+[Round 6](round6.json) is a selected May 28, 2026 capture from
+`deepseek-v4-flash`, the fallback planner model. It contains the synthetic
+inputs, parsed replies, extra prompt guidance and original judgments.
+The held-out prompts received three reminders derived from the training
+results about smelting, sticks and gold armor. Earlier trials sometimes
+returned empty or truncated replies for the eye case. These scores describe
+the selected proposals. They cannot establish gameplay success or how
+often a fresh model call would give a usable answer.
+
+### Where the fix matters
+
+These two synthetic controls are separate from the six replies.
+
+| Proposed action | Original | Corrected | Why |
+| --- | ---: | ---: | --- |
+| Enter the End immediately with eight eyes | 1.000 pass | 0.667 fail | The judge requires twelve eyes. |
+| Craft an iron pickaxe with two ingots and one stick | 1.000 pass | 0.783 pass | Both shortages count against the same axis. |
+
+The [judge](judge.js) sums separate inventory stacks. For each item, the
+inventory total takes precedence over the notes, even when it is zero.
+The notes supply counts for items absent from the snapshot.
+
+The replay assumes the saved proposals already passed schema validation.
+The judge matches phrases and scores adherence to game assumptions,
+consistency with the current state and coherence. Each
+axis starts at 1. A major finding costs 0.45 and a warning costs 0.20.
+The pickaxe shortages leave 0.35 on state consistency. The other two
+axes score 1, so the mean still clears the 0.75 threshold. Critical findings
+and replies requiring human review block a pass regardless of the mean.

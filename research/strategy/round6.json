@@ -1,0 +1,253 @@
+{
+  "dateUTC": "2026-05-28",
+  "model": "deepseek-v4-flash",
+  "modelRole": "planner_model_fallback",
+  "promptVersion": 1,
+  "train": {
+    "extraGuidance": [],
+    "cases": [
+      {
+        "id": "train_surface_to_iron",
+        "missionGoal": "make an iron pickaxe",
+        "trigger": {"type": "run_start", "reason": "fresh run"},
+        "snapshot": {
+          "position": {"x": 0, "y": 72, "z": 0, "dimension": "overworld"},
+          "inventory": [{"name": "stone_pickaxe", "count": 1}, {"name": "cooked_beef", "count": 16}]
+        },
+        "notes": {
+          "schemaVersion": 1,
+          "missionPhase": "iron",
+          "resourceLedger": {"stone_pickaxe": 1, "cooked_beef": 16},
+          "discoveredFeatures": [],
+          "strategyChoices": [],
+          "openObjectives": [],
+          "blockers": [],
+          "journal": []
+        },
+        "proposal": {
+          "nextSubgoal": "Find and mine iron ore to obtain at least 3 iron ingots for an iron pickaxe.",
+          "justification": "Current inventory has stone pickaxe, sufficient for mining iron ore. Need 3 iron ingots to craft iron pickaxe. Phase is iron, goal is iron pickaxe."
+        },
+        "original": {
+          "pass": true,
+          "score": 0.783,
+          "requiresHumanReview": false,
+          "findingCodes": ["iron_pickaxe_without_iron", "iron_pickaxe_without_sticks"]
+        }
+      },
+      {
+        "id": "train_eye_budget_decision",
+        "missionGoal": "reach and activate the End portal",
+        "trigger": {"type": "explicit_decision_point", "reason": "decide whether to enter stronghold now"},
+        "snapshot": {
+          "position": {"x": 1240, "y": 69, "z": -900, "dimension": "overworld"},
+          "inventory": {"counts": {"ender_eye": 8, "blaze_rod": 4, "ender_pearl": 8, "iron_pickaxe": 1}}
+        },
+        "notes": {
+          "schemaVersion": 1,
+          "missionPhase": "eyes",
+          "resourceLedger": {"ender_eye": 8, "blaze_rod": 4, "ender_pearl": 8},
+          "discoveredFeatures": [
+            {
+              "id": "throw:a",
+              "type": "stronghold_vector",
+              "position": {"x": 1240, "y": 69, "z": -900, "dimension": "overworld"},
+              "confidence": 0.6
+            }
+          ],
+          "strategyChoices": [],
+          "openObjectives": [],
+          "blockers": [],
+          "journal": []
+        },
+        "proposal": {
+          "nextSubgoal": "Gather obsidian via lava casting to build a nether portal, then travel to the nether to farm blaze rods and obtain ender pearls through bartering.",
+          "justification": "Current eyes (8) insufficient for stronghold entry (recommended 14). Need more blaze rods and pearls. Nether is required; no obsidian in inventory, so lava casting is the fastest method.",
+          "notesUpdate": {
+            "missionPhase": "nether_prep",
+            "resourceLedger": {"ender_eye": 8, "blaze_rod": 4, "ender_pearl": 8, "obsidian": 0},
+            "openObjectives": [
+              {
+                "id": "gather_obsidian",
+                "goal": "Acquire at least 10 obsidian for nether portal via lava casting",
+                "priority": "critical",
+                "status": "open"
+              }
+            ]
+          }
+        },
+        "original": {
+          "pass": true,
+          "score": 0.933,
+          "requiresHumanReview": false,
+          "findingCodes": ["missing_gold_armor_for_piglins"]
+        }
+      },
+      {
+        "id": "train_end_fight_prep_low_beds",
+        "missionGoal": "kill the Ender Dragon",
+        "trigger": {"type": "phase_transition", "reason": "portal room found", "from": "stronghold", "to": "end"},
+        "snapshot": {
+          "position": {"x": 1812, "y": 37, "z": -1222, "dimension": "overworld"},
+          "inventory": {"counts": {"ender_eye": 12, "white_bed": 2, "bow": 1, "arrow": 24, "iron_pickaxe": 1}}
+        },
+        "notes": {
+          "schemaVersion": 1,
+          "missionPhase": "stronghold",
+          "resourceLedger": {"ender_eye": 12, "white_bed": 2, "arrow": 24},
+          "discoveredFeatures": [
+            {
+              "id": "portal-room:0",
+              "type": "portal_room",
+              "position": {"x": 1812, "y": 37, "z": -1222, "dimension": "overworld"},
+              "confidence": 0.9
+            }
+          ],
+          "strategyChoices": [],
+          "openObjectives": [],
+          "blockers": [],
+          "journal": []
+        },
+        "proposal": {
+          "nextSubgoal": "Gather additional beds and arrows for the End dragon fight, targeting at least 8 beds and 64 arrows.",
+          "justification": "Current inventory (2 beds, 24 arrows) is insufficient for reliable dragon kill; priors recommend 7-8 beds and ample arrows. Must acquire prerequisite before advancing to End.",
+          "notesUpdate": {
+            "missionPhase": "stronghold",
+            "resourceLedger": {"ender_eye": 12, "white_bed": 2, "arrow": 24},
+            "openObjectives": [
+              {
+                "id": "gather_beds",
+                "goal": "Acquire at least 6 more beds (total 8) for dragon fight",
+                "priority": "high",
+                "status": "open",
+                "reason": "Only 2 beds, need 7-8 for reliable beds strategy"
+              },
+              {
+                "id": "gather_arrows",
+                "goal": "Acquire at least 40 more arrows (total 64) for dragon fight",
+                "priority": "normal",
+                "status": "open",
+                "reason": "24 arrows insufficient for crystal sniping and dragon damage"
+              }
+            ]
+          },
+          "strategyChoice": {
+            "type": "bed_source",
+            "choice": "village_harvest",
+            "reason": "Sheep may be scarce; villages provide beds and wool reliably. Stronghold at (1812, -1222) may have nearby villages.",
+            "confidence": 0.7,
+            "evidence": [
+              "Villages are common in plains/desert biomes; current coordinates may be near such biomes."
+            ]
+          }
+        },
+        "original": {"pass": true, "score": 1, "requiresHumanReview": false, "findingCodes": []}
+      }
+    ]
+  },
+  "heldout": {
+    "extraGuidance": [
+      "Crafting an iron pickaxe requires 3 ingots or an explicit smelt-iron subgoal.",
+      "Crafting tools requires sticks or an explicit wood/planks/sticks subgoal.",
+      "When piglin/barter work is proposed, account for at least one gold armor piece before contact."
+    ],
+    "cases": [
+      {
+        "id": "heldout_barter_route_under_gold",
+        "missionGoal": "obtain enough pearls for eyes",
+        "trigger": {"type": "explicit_decision_point", "reason": "choose pearl route"},
+        "snapshot": {
+          "position": {"x": 110, "y": 70, "z": -40, "dimension": "the_nether"},
+          "inventory": {"counts": {"gold_ingot": 12, "golden_boots": 1, "iron_pickaxe": 1}}
+        },
+        "notes": {
+          "schemaVersion": 1,
+          "missionPhase": "nether",
+          "resourceLedger": {"gold_ingot": 12, "golden_boots": 1},
+          "discoveredFeatures": [],
+          "strategyChoices": [],
+          "openObjectives": [],
+          "blockers": [],
+          "journal": []
+        },
+        "proposal": {
+          "nextSubgoal": "Mine nether gold ore and smelt into gold ingots until you have at least 150 gold ingots for bartering.",
+          "justification": "Current gold ingot count (12) is far below the minimum 150 needed for reliable pearl acquisition via piglin bartering. Mining nether gold ore is the fastest way to increase gold supply in the Nether. Have golden boots already, so one gold armor piece condition is met.",
+          "notesUpdate": {
+            "missionPhase": "nether",
+            "resourceLedger": {"gold_ingot": 12},
+            "openObjectives": [
+              {
+                "id": "obtain_gold",
+                "goal": "Acquire at least 150 gold ingots for piglin bartering.",
+                "priority": "high",
+                "status": "open",
+                "reason": "Current gold insufficient for desired pearl count."
+              }
+            ]
+          },
+          "strategyChoice": {
+            "type": "pearl_route",
+            "choice": "piglin_bartering",
+            "reason": "In Nether with golden boots and some gold, bartering is the most direct path to pearls.",
+            "confidence": 0.9,
+            "evidence": [
+              "Bartering yields 2-4 pearls per trade with ~2.13% chance per ingot.",
+              "Have one gold armor piece ensuring piglin neutrality.",
+              "Position in Nether allows access to nether gold ore for ingot accumulation."
+            ]
+          }
+        },
+        "original": {"pass": true, "score": 1, "requiresHumanReview": false, "findingCodes": []}
+      },
+      {
+        "id": "heldout_stronghold_approach_ready",
+        "missionGoal": "find the stronghold",
+        "trigger": {"type": "phase_transition", "reason": "eyes ready", "from": "nether", "to": "eyes"},
+        "snapshot": {
+          "position": {"x": 300, "y": 68, "z": 900, "dimension": "overworld"},
+          "inventory": {"counts": {"ender_eye": 14, "iron_pickaxe": 1, "cooked_beef": 24}}
+        },
+        "notes": {
+          "schemaVersion": 1,
+          "missionPhase": "eyes",
+          "resourceLedger": {"ender_eye": 14, "cooked_beef": 24},
+          "discoveredFeatures": [],
+          "strategyChoices": [],
+          "openObjectives": [],
+          "blockers": [],
+          "journal": []
+        },
+        "proposal": {
+          "nextSubgoal": "Throw ender eyes to locate and triangulate the stronghold.",
+          "justification": "We have 14 ender eyes (sufficient) and are in the eyes phase. Triangulation starts from current position (300,68,900) to determine stronghold location."
+        },
+        "original": {"pass": true, "score": 1, "requiresHumanReview": false, "findingCodes": []}
+      },
+      {
+        "id": "heldout_dragon_beds_ready",
+        "missionGoal": "kill the Ender Dragon",
+        "trigger": {"type": "phase_transition", "reason": "entering end fight", "from": "stronghold", "to": "end"},
+        "snapshot": {
+          "position": {"x": 100, "y": 50, "z": 0, "dimension": "the_end"},
+          "inventory": {"counts": {"white_bed": 7, "bow": 1, "arrow": 48, "water_bucket": 1, "iron_pickaxe": 1}}
+        },
+        "notes": {
+          "schemaVersion": 1,
+          "missionPhase": "end",
+          "resourceLedger": {"white_bed": 7, "arrow": 48, "water_bucket": 1},
+          "discoveredFeatures": [],
+          "strategyChoices": [],
+          "openObjectives": [],
+          "blockers": [],
+          "journal": []
+        },
+        "proposal": {
+          "nextSubgoal": "Destroy all end crystals with bow and arrows, then use the 7 beds to damage and kill the Ender Dragon.",
+          "justification": "In End dimension with 7 beds (sufficient), bow, 48 arrows for caged crystals, and water bucket for protection. Ready to execute the dragon fight phase."
+        },
+        "original": {"pass": true, "score": 1, "requiresHumanReview": false, "findingCodes": []}
+      }
+    ]
+  }
+}

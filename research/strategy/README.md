@@ -9,8 +9,9 @@ This is a standalone experiment. Cairn's live bot doesn't load it. The
 tests use synthetic game state and a simulated model. They exercise timing
 and decision rules. Whether the advice improves gameplay is still open.
 
-For the separate experiment with six saved model replies, skip to the
-[strategy replay](#six-case-strategy-replay).
+To compare advice without letting it change a plan, try the
+[passive comparison](#passive-comparison). To score six saved replies,
+skip to the [strategy replay](#six-case-strategy-replay).
 
 ## What I saw with live model calls
 
@@ -43,13 +44,13 @@ node --test --test-name-pattern="a ready receipt|an exact boundary" research/str
 node --test research/strategy/strategic-active-canary.test.mjs
 ```
 
-The first command runs two cases with the [same two choices](./strategic-active-canary.test.mjs#L10).
+The first command runs two cases with the [same two choices](./example-envelope.js).
 The second runs the full suite.
 
-- [On time](./strategic-active-canary.test.mjs#L257) — the model picks
+- [On time](./strategic-active-canary.test.mjs#L177) — the model picks
   `c1`. The coordinator passes that choice and the latest snapshot to
   the simulated planner exactly once.
-- [Too late](./strategic-active-canary.test.mjs#L504) — the bot reaches
+- [Too late](./strategic-active-canary.test.mjs#L424) — the bot reaches
   the decision point first. It gets `not_ready` immediately and can keep
   its current plan. The same `c1` reply arrives later and is discarded.
 
@@ -65,7 +66,7 @@ a say can look like evidence about the quality of its decisions.
 
 ## Reuse the experiment
 
-Start with [`createHarness`](./strategic-active-canary.test.mjs#L130).
+Start with [`createHarness`](./strategic-active-canary.test.mjs#L50).
 It passes two dependencies to [`createStrategicActiveCanaryCoordinator`](./strategic-active-canary.js).
 
 - `opportunityCoordinator.latestStrategyEnvelope` supplies the current
@@ -84,6 +85,40 @@ request advice when the situation changes. At the decision point, call
 `consumeBoundary` with the matching `boundaryGeneration` and fresh state.
 Keep the deterministic plan if the result has `ok: false`. Use
 `whenIdle` to control timing in tests, and `shutdown` when the run ends.
+
+## Passive comparison
+
+Would the model have taken the detour? In this offline example the
+planner keeps gathering wood (`c0`). A simulated model picks the village
+(`c1`). The journal records `wouldOverride: true` and the planner never
+receives the suggestion.
+
+```sh
+node research/strategy/strategy-shadow.js
+node --test research/strategy/strategy-shadow.test.mjs
+```
+
+Create one [observer](./strategy-shadow.js) per run with
+`createStrategyShadow({ complete })`. Call `observe(envelope)` at each
+decision using increasing revisions and the [same public choices](./example-envelope.js)
+as the timing experiment. It returns immediately. While busy, the observer
+keeps one pending decision. In decreasing priority the triggers are a
+verified outcome, a discovery, a repeated failure, a phase change and the
+start of a run. The newest revision wins ties.
+
+Call `await observer.whenIdle()` at the end. `observer.report()` separates
+timeouts, rejected replies, provider errors and skipped pending decisions
+from the last 32 comparisons. Set `capacity` to keep 1–256 comparisons.
+The journal stores only the revision, trigger, two choice IDs and
+disagreement flag. A disagreement says nothing about which route would
+have worked better.
+
+For persistence, pass a run-specific `store` with `load(signal)` returning
+the saved array (initially empty) and `save(rows, signal)` replacing it.
+Both may be asynchronous. Honor the abort signal in the store and in
+`complete(messages, { signal, timeoutMs })`. Each operation has a separate
+60-second deadline by default. A store error stops further writes for that
+run. Comparisons continue in memory.
 
 ## Six-case strategy replay
 

@@ -30,6 +30,7 @@ import nbt from 'prismarine-nbt';
 
 import { dryRunBuildPlan, normalizeSchematicBlocks } from '../state/build_plan.js';
 import { readBotInventoryCounts } from '../state/materials.js';
+import { toVec3 } from '../state/positions.js';
 import buildSnapshot from '../state/snapshot.js';
 import { filterAccessibleStorage } from '../state/world_model.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
@@ -119,7 +120,7 @@ export async function run(bot, params = {}, ctx = {}) {
       inventory: inventory.inventory,
       storages,
       from: bot.entity?.position || params.anchor,
-      worldBlocks: params.worldBlocks || ((position) => bot.blockAt?.(position)),
+      worldBlocks: params.worldBlocks || ((position) => bot.blockAt?.(toVec3(position))),
       worldModel,
       doNotTouchMargin: params.doNotTouchMargin,
       requireSupport: params.requireSupport === true,

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { ADVISOR_SKILL_NAMES, validateAdvisorPlan } from '../skills/schema.js';
 
 export const SURVIVAL_SKILL_NAMES = Object.freeze(['observe', 'flee', 'consume']);
@@ -141,7 +142,7 @@ export function snapshotStalenessReasons(proposedFromSnapshot, currentSnapshot, 
   if (before.nearbyHostiles !== current.nearbyHostiles) {
     reasons.push(`nearby hostiles changed ${display(before.nearbyHostiles)} -> ${display(current.nearbyHostiles)}`);
   }
-  if (before.combatOverview !== current.combatOverview) {
+  if (before.combatOverview !== current.combatOverview && !recentDamageExpired(proposedFromSnapshot, currentSnapshot)) {
     reasons.push(`combat overview changed ${display(before.combatOverview)} -> ${display(current.combatOverview)}`);
   }
 
@@ -250,6 +251,43 @@ function combatOverviewSafetyReason(combat) {
   if (!unsafeLevel && !unsafePriority) return null;
   const reason = stringOrNull(combat.recommendedReason) || stringOrNull(combat.reason) || 'unspecified';
   return `combat overview ${level || 'unknown'}/${priority || 'unknown'}: ${reason}`;
+}
+
+function recentDamageExpired(before, current) {
+  const damage = before?.recentDamage;
+  const latest = current?.recentDamage;
+  if (!Number.isFinite(damage?.totalDamage) || damage.totalDamage <= 0
+    || !Number.isFinite(damage.windowMs) || damage.windowMs <= 0
+    || !Number.isFinite(damage.recentDamagePerSecond) || damage.recentDamagePerSecond <= 0
+    || !Number.isFinite(damage.lastDamageMsAgo)
+    || damage.lastDamageMsAgo < 0 || damage.lastDamageMsAgo > damage.windowMs
+    || latest?.windowMs !== damage.windowMs || latest.totalDamage !== 0
+    || latest.recentDamagePerSecond !== 0 || latest.lastDamageMsAgo !== null) {
+    return false;
+  }
+
+  // Without a player position the hostile scan also returns an empty list.
+  for (const snapshot of [before, current]) {
+    const position = compactPosition(snapshot.position);
+    if (!position?.dimension || position.dimension === 'unknown'
+      || snapshot.recentDamageStatus || !Number.isFinite(snapshot.health)
+      || !isDeepStrictEqual(snapshot.nearbyHostiles, [])) return false;
+  }
+
+  // Snapshot flags contain only active conditions. Expiry removes exactly one trigger.
+  const combat = before.combatOverview;
+  return current.health >= before.health
+    && combat?.threatLevel === 'clear' && combat.advisorPriority === 'retreat'
+    && combat.threatCount === 0 && combat.closeCount === 0
+    && combat.nearest === undefined && combat.recommendedTarget === undefined
+    && combat.lastRangedFire === undefined && combat.lastRangedFireStatus === undefined
+    && combat.recommendedAction === 'none' && combat.recommendedReason === 'no-threat'
+    && isDeepStrictEqual(combat.composition, [])
+    && isDeepStrictEqual(combat.flags, { recentDamage: true })
+    && isDeepStrictEqual(combat.replanTriggers, ['recent-damage'])
+    && isDeepStrictEqual(current.combatOverview, {
+      ...combat, advisorPriority: 'normal', flags: {}, replanTriggers: [],
+    });
 }
 
 function combatOverviewKey(combat) {

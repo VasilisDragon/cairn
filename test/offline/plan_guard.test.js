@@ -9,6 +9,7 @@ import {
   unsafeSnapshotReasons,
   validatePlanActivation,
 } from '../../src/advisor/plan_guard.js';
+import { buildSnapshot } from '../../src/state/snapshot.js';
 
 function snapshot(overrides = {}) {
   return {
@@ -231,6 +232,96 @@ test('plan activation guard treats combat overview changes as stale proposal evi
   assert.deepEqual(snapshotStalenessReasons(proposedFromSnapshot, current), [
     'combat overview changed clear|normal|0|0|none|none|no-threat| -> critical|retreat|4|4|zombie@2|flee|too-many-hostiles|closePressure,groupPressure',
   ]);
+});
+
+function damageWindowSnapshots() {
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 }, onGround: true },
+    game: { dimension: 'overworld' },
+    health: 18,
+    food: 20,
+    entities: {},
+    inventory: { items: () => [] },
+    reactiveController: { state: 'NORMAL' },
+    pathfinderOwner: { currentOwner: () => null, isIdle: () => true, stateRevision: () => 1 },
+  };
+  const before = buildSnapshot(bot, {
+    recentDamage: { windowMs: 10000, totalDamage: 2, recentDamagePerSecond: 0.2, lastDamageMsAgo: 9900 },
+  });
+  const current = buildSnapshot(bot, {
+    recentDamage: { windowMs: 10000, totalDamage: 0, recentDamagePerSecond: 0, lastDamageMsAgo: null },
+  });
+  return { bot, before, current };
+}
+
+test('only expiry of recent damage can clear a no-threat retreat during plan activation', () => {
+  const { before, current } = damageWindowSnapshots();
+  const plan = [{ skill: 'collect', params: { block: 'oak_log', count: 1 } }];
+  assert.equal(before.combatOverview.advisorPriority, 'retreat');
+  assert.equal(current.combatOverview.advisorPriority, 'normal');
+  assert.equal(validatePlanActivation(plan, current, { proposedFromSnapshot: before }).ok, true);
+
+  const newDamage = validatePlanActivation(plan, before, { proposedFromSnapshot: current });
+  assert.equal(newDamage.ok, false);
+  assert.match(newDamage.reason, /combat overview changed/);
+});
+
+test('incomplete readings or other combat evidence cannot qualify as damage expiry', () => {
+  const { bot, before, current } = damageWindowSnapshots();
+  const unreadable = buildSnapshot({
+    ...bot,
+    reactiveController: { ...bot.reactiveController, recentDamagePressure() { throw new Error('unavailable'); } },
+  });
+  for (const changed of [
+    buildSnapshot(bot),
+    unreadable,
+    { ...current, position: null },
+    { ...current, recentDamage: { ...current.recentDamage, windowMs: 5000 } },
+    { ...current, recentDamage: before.recentDamage },
+    { ...current, health: before.health - 1 },
+  ]) {
+    assert.match(snapshotStalenessReasons(before, changed)[0], /combat overview changed/);
+  }
+  const partial = { ...before, recentDamage: { windowMs: 10000, totalDamage: 2 } };
+  assert.match(snapshotStalenessReasons(partial, current)[0], /combat overview changed/);
+  for (const change of [
+    { threatLevel: 'unknown' },
+    { threatCount: undefined },
+    { closeCount: null },
+    { threatCount: 1 },
+    { nearest: { name: 'zombie', distance: 6 } },
+    { recommendedTarget: { name: 'zombie', distance: 6 } },
+    { lastRangedFire: { outcome: 'target-still-present' } },
+    { lastRangedFireStatus: { ok: false } },
+    { recommendedReason: 'unknown' },
+    { flags: { closePressure: true } },
+  ]) {
+    const pending = { ...before, combatOverview: { ...before.combatOverview, ...change } };
+    const latest = { ...current, combatOverview: { ...current.combatOverview, ...change } };
+    assert.match(snapshotStalenessReasons(pending, current)[0], /combat overview changed/);
+    assert.match(snapshotStalenessReasons(before, latest)[0], /combat overview changed/);
+  }
+});
+
+test('damage expiry preserves concurrent activation vetoes against the original proposal', () => {
+  const { before, current } = damageWindowSnapshots();
+  const plan = [{ skill: 'collect', params: { block: 'oak_log', count: 1 } }];
+  const moved = validatePlanActivation(plan, {
+    ...current,
+    position: { ...current.position, x: 2.1 },
+    queueLength: 1,
+    pathfinder: { ...current.pathfinder, revision: 2 },
+  }, { proposedFromSnapshot: before });
+  assert.equal(moved.ok, false);
+  assert.deepEqual(moved.staleReasons, [
+    'pathfinder state revision changed 1 -> 2',
+    'queue length changed 0 -> 1',
+    'position drift 2.1 > 2',
+  ]);
+
+  const falling = { ...current, hazardFlags: { ...current.hazardFlags, falling: true } };
+  assert.deepEqual(validatePlanActivation(plan, falling, { proposedFromSnapshot: before }).safetyReasons, ['falling']);
+  assert.deepEqual(snapshotStalenessReasons(before, falling), ['falling changed false -> true']);
 });
 
 test('plan activation guard treats last ranged verification changes as stale combat evidence', () => {

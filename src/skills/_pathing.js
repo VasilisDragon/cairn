@@ -1383,9 +1383,7 @@ export async function awaitGroundedStableForDig(bot, signal, opts = {}) {
   const timeoutMs = Math.max(0, Number.isFinite(Number(opts.timeoutMs))
     ? Number(opts.timeoutMs)
     : FAST_DIG_GROUND_WAIT_MS);
-  return waitForFastDigGround(bot, signal, timeoutMs, {
-    stableGroundMs: opts.stableGroundMs,
-  });
+  return waitForFastDigGround(bot, signal, timeoutMs, opts);
 }
 
 async function waitForFastDigGround(bot, signal, timeoutMs, opts = {}) {
@@ -1394,9 +1392,10 @@ async function waitForFastDigGround(bot, signal, timeoutMs, opts = {}) {
     : FAST_DIG_STABLE_GROUND_MS);
   const startedAtMs = Date.now();
   let stableSinceMs = null;
+  const ready = () => isDigGroundStable(bot) && (!opts.checkFooting || opts.checkFooting());
   while (Date.now() - startedAtMs < timeoutMs) {
     if (signal?.aborted) return { preempted: true, waitedMs: Date.now() - startedAtMs };
-    if (isDigGroundStable(bot)) {
+    if (ready()) {
       if (stableSinceMs === null) stableSinceMs = Date.now();
       const stableForMs = Date.now() - stableSinceMs;
       if (stableForMs >= stableGroundMs) {
@@ -1412,9 +1411,10 @@ async function waitForFastDigGround(bot, signal, timeoutMs, opts = {}) {
     }
     await new Promise((resolve) => setTimeout(resolve, FAST_DIG_GROUND_POLL_MS));
   }
+  if (signal?.aborted) return { preempted: true, waitedMs: Date.now() - startedAtMs };
   const stableForMs = stableSinceMs === null ? 0 : Date.now() - stableSinceMs;
   return {
-    ok: isDigGroundStable(bot) && stableForMs >= stableGroundMs,
+    ok: ready() && stableForMs >= stableGroundMs,
     waitedMs: Date.now() - startedAtMs,
     stableForMs,
     stableGroundMs,
@@ -1712,7 +1712,7 @@ function blockPositionRecord(p) {
   return { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
 }
 
-function supportUnderPosition(position) {
+export function supportUnderPosition(position) {
   if (!position) return null;
   return {
     x: Math.floor(position.x),

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { Vec3 } from 'vec3';
 
 import {
@@ -654,7 +655,7 @@ test('excavate_shaft permits normal surface air above a solid first step', async
   ]);
 });
 
-test('excavate_shaft waits for grounded footing after pathfinder movement before digging down', async () => {
+test('excavate_shaft waits for grounded footing even on the last descent', async () => {
   const bot = makeBot({ groundAfterWalkMs: 180 });
 
   const result = await runExcavateShaft(bot, {
@@ -665,12 +666,106 @@ test('excavate_shaft waits for grounded footing after pathfinder movement before
   }, ctx());
 
   assert.equal(result.ok, true);
+  assert.equal(bot.entity.onGround, true);
   assert.deepEqual(result.exitPosition, { x: 0, y: 63, z: -1 });
   assert.deepEqual(bot.records.dug, [
     '0,65,-1',
     '0,64,-1',
     '0,63,-1',
   ]);
+});
+
+test('a grounded landing in the wrong column never extends the shaft or exposes ore', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const bot = makeBot({ blocks: { '2,63,-1': 'iron_ore' } });
+  const state = {};
+  const runtimeContext = {};
+  bot.pathfinder.goto = async (goal) => {
+    bot.entity.position = new Vec3(goal.x + 1, goal.y, goal.z);
+  };
+  const pending = runExcavateShaft(bot, {
+    targetY: 63, stopOnExposedBlock: ['iron_ore'],
+  }, ctx(undefined, state, { runtimeContext }));
+  await nextTurn();
+  t.mock.timers.tick(2500);
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.phase, 'post-descend');
+  assert.deepEqual(result.expected, { x: 0, y: 63, z: -1 });
+  assert.deepEqual(result.position, { x: 1, y: 63, z: -1 });
+  assert.equal(state.steps, 0);
+  assert.deepEqual(state.escapeTrail, [{ x: 0, y: 64, z: 0 }]);
+  assert.equal(runtimeContext.collectProtectedPositions, undefined);
+  const retry = await runExcavateShaft(bot, { targetY: 63 }, ctx(undefined, state));
+  assert.equal(retry.ok, false);
+  assert.equal(state.steps, 0);
+  assert.equal(state.escapeTrail.length, 1);
+});
+
+test('losing support resets the full landing window before counting the step', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const bot = makeBot();
+  const state = {};
+  const pending = runExcavateShaft(bot, { targetY: 63 }, ctx(undefined, state));
+  await nextTurn();
+  assert.equal(state.phase, 'descend');
+  bot.records.world.set('0,62,-1', 'air');
+  t.mock.timers.tick(50);
+  await nextTurn();
+  bot.records.world.set('0,62,-1', 'stone');
+  t.mock.timers.tick(50);
+  await nextTurn();
+  assert.equal(state.steps, 0);
+  t.mock.timers.tick(100);
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(result.steps, 1);
+  assert.deepEqual(result.escapeTrail.at(-1), { x: 0, y: 63, z: -1 });
+});
+
+test('an interrupted final landing must settle on resume without rewalking or digging', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const bot = makeBot();
+  const state = {};
+  const controller = new AbortController();
+  const params = { targetY: 63 };
+  const first = runExcavateShaft(bot, params, ctx(controller.signal, state));
+  await nextTurn();
+  controller.abort('reactive-preempt');
+  t.mock.timers.tick(50);
+  assert.equal((await first).preempted, true);
+  assert.equal(state.steps, 0);
+  assert.equal(state.escapeTrail.length, 1);
+
+  const resumed = runExcavateShaft(bot, params, ctx(undefined, state));
+  await nextTurn();
+  assert.equal(state.steps, 0);
+  t.mock.timers.tick(100);
+  const result = await resumed;
+  assert.equal(result.ok, true);
+  assert.equal(result.steps, 1);
+  assert.equal(result.escapeTrail.length, 2);
+  assert.equal(bot.records.walks.length, 1);
+  assert.equal(bot.records.dug.length, 3);
+});
+
+test('a floor lost during digging leaves the last verified step available for escape', async () => {
+  const state = {};
+  const bot = makeBot({
+    afterDig({ target, world }) {
+      if (key(target.position) === '0,62,-2') world.set('0,61,-2', 'air');
+    },
+  });
+  const params = { targetY: 62, hazardScanDepth: 1 };
+  const descent = await runExcavateShaft(bot, params, ctx(undefined, state));
+  assert.equal(descent.ok, false);
+  assert.match(descent.reason, /missing safe support/);
+  assert.equal(state.steps, 1);
+  assert.deepEqual(state.escapeTrail, [{ x: 0, y: 64, z: 0 }, { x: 0, y: 63, z: -1 }]);
+
+  const returned = await runExcavateShaft(bot, { ...params, returnToSurface: true }, ctx(undefined, state));
+  assert.equal(returned.ok, true);
+  assert.deepEqual(bot.records.walks.map(key), ['0,63,-1', '0,64,0']);
 });
 
 test('excavate_shaft performs zero writes when the first exact dig target is protected', async () => {

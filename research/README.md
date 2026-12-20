@@ -60,6 +60,7 @@ boolean fields `1` means true and `0` means false.
 | --- | ---: | --- |
 | [traces.csv](mineflayer/traces.csv) | 183 | One row per server log, covering 20,206 recorded events in total. |
 | [advisor.csv](mineflayer/advisor.csv) | 125 | A single unambiguous controller report for each included advisor trace. |
+| [advisor-calls.csv](mineflayer/advisor-calls.csv) | 857 | Individual requests in order, with token counts, latency and validation outcomes. |
 | [phase7.csv](mineflayer/phase7.csv) | 25 | Iron pickaxe retests with terrain, experiment labels, skill runtime and server inventory evidence. |
 | [pickaxe-events.csv](mineflayer/pickaxe-events.csv) | 435 | All events for T100 and T101 in recorded order, with selected fields. |
 
@@ -138,6 +139,75 @@ for trace, case in rows("phase7.csv").items():
 ```
 
 Expected output is `T100 ore_attempt_limit 1 1600893`.
+
+## Did the next accepted reply get the bot unstuck?
+
+In both T106 and T107, the second model reply hit the 2,048-token limit.
+The controller rejected the JSON and accepted a one-step plan on the
+next call. T107 finished the pickaxe. T106 had that same sequence four
+times and eventually stopped with open air ahead.
+
+The [call history](mineflayer/advisor-calls.csv) covers 119 of the 125
+controller reports. The other six recorded zero requests. Join on
+`trace` and sort by numeric `call_no` within each trace. Each row is one
+request, including requests with no recorded reply. `latency_ms` measures
+elapsed time. Older prompt and completion counts appear in `input_tokens`
+and `output_tokens`. The `validation` field describes the controller's
+response check. `rejection_stage` distinguishes bad JSON from invalid
+skills. `accepted_steps` counts proposed steps before execution. Seven
+older calls have only `legacy_schema_valid` for validation. A pending
+result means the record has no final decision.
+
+I grouped traces by the first request's token limit and counted calls at
+that same limit. This excludes 26 calls capped at 2,048 because those
+traces started at 4,096. Another 134 calls have no recorded limit.
+
+| First limit | Traces | Calls at that limit | Hit limit | Next call had a 1,024 limit and passed validation |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,536 | 39 | 185 | 117 | 111 |
+| 2,048 | 41 | 188 | 78 | 78 |
+
+All 189 accepted follow-ups had one step. Across the **58 traces** that
+contained these pairs, the controller reported 44 failures and 11
+successes. Three traces had no mission verdict. The sequence
+alone cannot establish why a follow-up was made. One capped call (T115,
+call 10) still shows pending. Goals, prompts and code changed across
+runs, so the difference between rows cannot isolate the effect of the cap.
+
+To reproduce the counts, run this with Python 3 from the repository root.
+
+```python
+import csv
+from collections import Counter, defaultdict
+from pathlib import Path
+
+data = Path("research/mineflayer")
+calls = defaultdict(list)
+with (data / "advisor-calls.csv").open(newline="") as f:
+    for row in csv.DictReader(f):
+        calls[row["trace"]].append(row)
+
+outcomes = Counter()
+counts = defaultdict(Counter)
+with (data / "advisor.csv").open(newline="") as f:
+    for report in csv.DictReader(f):
+        seq = sorted(calls[report["trace"]], key=lambda r: int(r["call_no"]))
+        assert len(seq) == int(report["call_records"])
+        if not seq or seq[0]["max_tokens"] not in ("1536", "2048"):
+            continue
+        cap = seq[0]["max_tokens"]
+        at_cap = [i for i, r in enumerate(seq) if r["max_tokens"] == cap]
+        hits = [i for i in at_cap if seq[i]["limit_hit"] == "1" and seq[i]["finish_reason"] == "length"]
+        pairs = [i for i in hits if i + 1 < len(seq) and seq[i + 1]["max_tokens"] == "1024"
+                 and seq[i + 1]["validation"] == "accepted"]
+        counts[cap].update(traces=1, calls=len(at_cap), hits=len(hits), pairs=len(pairs))
+        if pairs:
+            outcomes[report["mission_ok"] or "unreported"] += 1
+
+for cap in sorted(counts):
+    print(cap, counts[cap])
+print(outcomes)
+```
 
 ## Where the sample came from
 

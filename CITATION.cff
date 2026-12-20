@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+type: software
+title: "Cairn: A Minecraft agent for studying planning, survival and recovery"
+message: >-
+  If you use Cairn in your research, please cite the software and identify
+  the commit you used. For a recorded run, include the study and run ID.
+authors:
+  - given-names: Vasilis
+    family-names: Dragon
+    website: "https://github.com/VasilisDragon"
+version: "0.1.0"
+repository-code: "https://github.com/VasilisDragon/cairn"
+license: AGPL-3.0-only

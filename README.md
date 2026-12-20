@@ -19,6 +19,7 @@ explore decisions and reuse the planners without starting Minecraft.
 | Watch the game client move | [Turn the camera with the Fabric demo](fabric-client/README.md#try-the-client-from-a-fresh-checkout) |
 | Run the headless bot | [Connect Mineflayer to a private server](#connect-mineflayer) |
 | Study a failure or compare approaches | [Explore recorded runs and experiments](#research-notes-and-run-data) |
+| Cite Cairn or check what's in the preview | [Citation details](#citing-cairn) and [release notes](CHANGELOG.md) |
 
 ## Quick start
 
@@ -249,6 +250,14 @@ The check waits up to `--position-wait-ms` (default 60 seconds) after setup
 and the startup delay. Inspect `diagnostics.setup.startCheck` for expected
 and observed coordinates. A failed check records `setup_failed` with zero
 mission attempts. It never asks the advisor to plan from another location.
+
+## Citing Cairn
+
+Use [CITATION.cff](CITATION.cff) for the software citation. Include the
+commit from `git rev-parse HEAD` so others can find the version you tested.
+When using recorded data, also name the study and run ID, such as
+[Mineflayer T100](research/mineflayer/advisor.csv). The
+[release notes](CHANGELOG.md) describe the scope of the research preview.
 
 ## Contributing
 

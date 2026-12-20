@@ -1,7 +1,6 @@
-// smelt -- runtime-only furnace operation for deterministic progression
-// missions. The first version is intentionally conservative: one input,
-// one expected output, one fuel type, and a locked furnace target across
-// preempt/resume cycles.
+// Furnace operation shared by advisor plans and deterministic mining progression.
+// Each call uses one input, one expected output and one fuel type.
+// The furnace target stays locked when a call is interrupted and resumed.
 
 import pkgPathfinder from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';

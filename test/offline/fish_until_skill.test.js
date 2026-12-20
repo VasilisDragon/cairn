@@ -381,6 +381,27 @@ test('fish_until times out when no bite packet arrives', async () => {
   assert.equal(bot.activateCalls, 6);
 });
 
+test('duration ends a pending cast or pickup without starting a second cast', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  for (const bite of [false, true]) {
+    const bot = makeBot();
+    const [rod] = bot.inventory.items();
+    bot.inventory.items = () => [rod]; // No pickup has arrived.
+    const activate = t.mock.method(bot, 'activateItem', bite ? bot.activateItem : () => {});
+    const running = runFishUntil(bot, { durationMs: 50 }, ctx());
+    await new Promise(setImmediate);
+    t.mock.timers.tick(5);
+    await new Promise(setImmediate);
+    assert.equal(activate.mock.callCount(), bite ? 2 : 1);
+    t.mock.timers.tick(45);
+    const result = await running;
+    assert.equal(result.ok, true);
+    assert.equal(result.catches, 0);
+    assert.equal(activate.mock.callCount(), 2);
+    assert.equal(bot._client.listenerCount('world_particles'), 0);
+  }
+});
+
 test('fish_until retries when a cast bobber disappears before a bite', async () => {
   const bot = makeBot({
     activateItem() {

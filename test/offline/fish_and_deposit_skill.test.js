@@ -234,6 +234,29 @@ test('fish_and_deposit deposits partial catches when a later catch attempt times
   assert.deepEqual(bot.inventory.items().map((item) => item.name), ['fishing_rod']);
 });
 
+test('fish_and_deposit keeps the original duration and deposits a pre-rescue catch once', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const bot = makeBot();
+  const callState = {};
+  const controller = new AbortController();
+  const activate = bot.activateItem.bind(bot);
+  bot.activateItem = () => {
+    activate();
+    if (bot.activateCalls === 3) controller.abort('reactive-preempt');
+  };
+  const params = { durationMs: 60000, depositChest: { x: 3, y: 64, z: 0 } };
+  const first = await runFishAndDeposit(bot, params, ctx({ callState, signal: controller.signal }));
+  assert.equal(first.preempted, true);
+  const calls = bot.activateCalls;
+  t.mock.timers.tick(params.durationMs);
+  const resumed = await runFishAndDeposit(bot, params, ctx({ callState }));
+  assert.equal(resumed.ok, true);
+  assert.equal(bot.activateCalls, calls);
+  assert.deepEqual(resumed.caughtCounts, { cod: 1 });
+  assert.deepEqual(resumed.depositedCounts, { cod: 1 });
+  assert.deepEqual(countDeposited(bot.deposited), { cod: 1 });
+});
+
 test('fish_and_deposit can resume directly into deposit without fishing again', async () => {
   const bot = makeBot({
     items: [{ name: 'cod', type: TEST_REGISTRY.itemsByName.cod.id, count: 1, slot: 10 }],

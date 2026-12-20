@@ -596,6 +596,18 @@ const ADVISOR_ITEM_ID_PARAM_PATHS = Object.freeze({
   smelt: ['input', 'output', 'fuel'],
 });
 
+// Progression targets name blocks. A drop such as "coal" is valid for collect.
+const ADVISOR_ORE_ALIASES = Object.freeze({
+  iron: 'iron', irons: 'iron', raw_iron: 'iron',
+  diamond: 'diamond', diamonds: 'diamond',
+  coal: 'coal', coals: 'coal',
+  gold: 'gold', raw_gold: 'gold',
+  copper: 'copper', raw_copper: 'copper',
+  redstone: 'redstone',
+  emerald: 'emerald',
+  lapis: 'lapis', lapis_lazuli: 'lapis', lapis_lazuli_ore: 'lapis',
+});
+
 /** Validate a plan emitted by the advisor/LLM boundary. Runtime-only skills remain executor-valid but planner-forbidden. */
 export function validateAdvisorPlan(plan) {
   if (!Array.isArray(plan)) return { ok: false, reason: 'plan must be an array of skill calls' };
@@ -658,13 +670,30 @@ function validateAdvisorItemIdHints(call) {
     const hint = advisorItemIdRepairHint(params[param]);
     if (hint) return { ok: false, reason: `${skill}.params.${param}: ${hint}` };
   }
+  if (skill === 'mine_with_progression') {
+    for (const param of ['ores', 'optionalCrafts']) {
+      const values = params[param] ?? [];
+      for (const [i, value] of values.entries()) {
+        const hint = advisorItemIdRepairHint(value, param);
+        if (hint) return { ok: false, reason: `${skill}.params.${param}[${i}]: ${hint}` };
+      }
+    }
+  }
   return { ok: true };
 }
 
-function advisorItemIdRepairHint(value) {
+function advisorItemIdRepairHint(value, param) {
   if (typeof value !== 'string') return null;
   const key = value.trim().toLowerCase();
-  return ADVISOR_ITEM_ID_REPAIR_HINTS[key] || null;
+  if (param === 'ores') {
+    if (!Object.hasOwn(ADVISOR_ORE_ALIASES, key)) return null;
+    const ore = ADVISOR_ORE_ALIASES[key];
+    return `use an ore block id such as "${ore}_ore" or "deepslate_${ore}_ore"`;
+  }
+  if (param === 'optionalCrafts' && key === 'pickaxes') {
+    return 'use a concrete craft item id such as "iron_pickaxe" or "diamond_pickaxe"';
+  }
+  return Object.hasOwn(ADVISOR_ITEM_ID_REPAIR_HINTS, key) ? ADVISOR_ITEM_ID_REPAIR_HINTS[key] : null;
 }
 
 /**

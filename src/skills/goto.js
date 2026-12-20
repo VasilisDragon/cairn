@@ -2,7 +2,7 @@
 //
 // Target locking per decision (C):
 //   - {x,y,z} / {entity}  — single locked target. Preempts resume on the SAME
-//     target; only escalates to advisor on real failure (noPath / timeout).
+//     target. Coordinate goals also stop retrying a stalled water crossing.
 //   - {block: ...}        — fungible scannable target. Per-target retry up to
 //     config.reactive.maxInterruptionsPerTarget (default 3), then exclude and
 //     pick a new one. Escalates only when no candidates remain.
@@ -10,6 +10,7 @@
 import pkgPathfinder from 'mineflayer-pathfinder';
 import config from '../config.js';
 import log from '../logger.js';
+import { toVec3 } from '../state/positions.js';
 import buildSnapshot from '../state/snapshot.js';
 import { blockModificationPolicy } from '../state/world_model.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
@@ -45,7 +46,7 @@ export async function run(bot, params, ctx) {
 
   // Three target forms — only {block} uses the exclude-and-rotate path.
   if (params.x !== undefined && params.y !== undefined && params.z !== undefined) {
-    return runLockedXyz(bot, params, ctx, range);
+    return runLockedXyz(bot, params, ctx, range, threshold);
   }
   if (params.entity) {
     return runLockedEntity(bot, params, ctx, range);
@@ -64,7 +65,7 @@ function configureMovements(bot, ctx, reason) {
   });
 }
 
-async function runLockedXyz(bot, params, ctx, range) {
+async function runLockedXyz(bot, params, ctx, range, threshold) {
   if (ctx.signal?.aborted) return { preempted: true, reason: 'pre-aborted', state: buildSnapshot(bot, ctx) };
 
   const acquired = acquirePathfinder(bot, 'goto(xyz)', { skill: 'goto', mode: 'xyz' });
@@ -74,12 +75,38 @@ async function runLockedXyz(bot, params, ctx, range) {
 
   try {
     const goal = new pfGoals.GoalNear(params.x, params.y, params.z, range);
+    const state = ctx.callState || {};
+    const target = posKey(params);
+    const position = bot.entity?.position;
+    let retry = state.waterRetry?.target === target ? state.waterRetry : null;
+    delete state.waterRetry;
+    if (retry && position && goal.isEnd(toVec3(position).floored())) {
+      return { ok: true, reason: 'reached', state: buildSnapshot(bot, ctx) };
+    }
+    // Assess progress after rescue has finished. Vertical bobbing and sub-block
+    // movement should not keep the same crossing alive indefinitely.
+    const distance = Math.hypot(goal.x - position?.x, goal.z - position?.z);
+    if (retry && distance <= retry.distance - 1) retry = null;
+    if (retry && retry.count >= threshold) {
+      return {
+        ok: false,
+        reason: `goto water escape loop after ${retry.count} preempts for locked target ${target}`,
+        state: buildSnapshot(bot, ctx),
+      };
+    }
     const movementConfig = configureMovements(bot, ctx, 'goto');
     if (!movementConfig.ok) return movementConfigError(bot, ctx, movementConfig);
     const installed = setPathfinderGoal(bot, acq.token, goal, { movements: movementConfig.movements }, { skill: 'goto', mode: 'xyz' });
     if (!installed.ok) return pathfinderSetGoalFailure(bot, ctx, 'goto', installed);
     const r = await awaitGoalReached(bot, ctx.signal, 60000, { ownerToken: acq.token });
-    if (r.kind === 'preempted') return { preempted: true, reason: 'reactive preempt during goto', state: buildSnapshot(bot, ctx) };
+    if (r.kind === 'preempted') {
+      if (acq.preemptedBy === 'WATER_ESCAPE') {
+        retry ??= { target, distance, count: 0 };
+        retry.count += 1;
+      }
+      if (retry) state.waterRetry = retry;
+      return { preempted: true, reason: 'reactive preempt during goto', state: buildSnapshot(bot, ctx) };
+    }
     if (r.kind === 'reached') return { ok: true, reason: 'reached', state: buildSnapshot(bot, ctx) };
     return { ok: false, reason: pathingFailureReason(r), state: buildSnapshot(bot, ctx) };
   } finally {

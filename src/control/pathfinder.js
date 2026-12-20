@@ -21,7 +21,7 @@ export class PathfinderOwner {
     this._owner = null;          // 'reactive' | 'skill' | null
     this._reason = null;
     this._token = null;
-    this._skillController = null; // AbortController bound by executor each invocation
+    this._boundSkill = null;
 
     // Pathfinder state tracking. _goalActive flips true on setGoal, false on
     // goal_reached / noPath / stop / path_stop.
@@ -65,12 +65,12 @@ export class PathfinderOwner {
 
   /** Called by the executor at the start of each skill invocation. */
   bindSkillSignal(controller) {
-    this._skillController = controller;
+    this._boundSkill = { controller, preemptedBy: null };
   }
 
   /** Called by the executor when the skill returns (so a stale controller doesn't get aborted later). */
   unbindSkillSignal() {
-    this._skillController = null;
+    this._boundSkill = null;
   }
 
   /**
@@ -83,7 +83,7 @@ export class PathfinderOwner {
    *   acquire('skill', { reason }) — returns null if reactive holds the token.
    *     Otherwise grants the token and the bound skill signal.
    *
-   * Returns null on denial, otherwise { token, signal, release }.
+   * Returns null on denial, otherwise { token, signal, preemptedBy, release }.
    */
   acquire(owner, { reason } = {}) {
     if (owner === 'reactive') {
@@ -93,8 +93,10 @@ export class PathfinderOwner {
       }
       if (this._owner === 'skill') {
         log.reactive.info('owner.preempt', { from: this._reason, to: reason });
-        if (this._skillController && !this._skillController.signal.aborted) {
-          try { this._skillController.abort('reactive-preempt'); } catch (err) { log.reactive.warn('owner.abort-error', { err: err.message }); }
+        if (this._boundSkill && !this._boundSkill.controller.signal.aborted) {
+          // Keep the generic abort marker so pathing leaves the stop to the owner.
+          this._boundSkill.preemptedBy = reason;
+          try { this._boundSkill.controller.abort('reactive-preempt'); } catch (err) { log.reactive.warn('owner.abort-error', { err: err.message }); }
         }
         this._stopPathfinder('preempt-stop');
         interrupts.notifyPreempt(reason);
@@ -129,9 +131,11 @@ export class PathfinderOwner {
 
   _grantHandle() {
     const myToken = this._token;
+    const skill = this._owner === 'skill' ? this._boundSkill : null;
     return {
       token: myToken,
-      signal: this._owner === 'skill' ? (this._skillController?.signal || null) : null,
+      signal: skill?.controller.signal ?? null,
+      get preemptedBy() { return skill?.preemptedBy ?? null; },
       release: () => this._release(myToken),
     };
   }

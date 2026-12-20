@@ -58,8 +58,8 @@ const DEFAULTS = {
     engageOverFlee: false,
     autoEatStartAt: 18,
     autoEatPriority: 'saturation',
-    // How many reactive preempts can hit the SAME fungible target (collect
-    // block, goto{block}) before we exclude it and pick another.
+    // Collect and goto{block} rotate targets at this many interruptions.
+    // Coordinate travel counts only water escapes without horizontal progress.
     maxInterruptionsPerTarget: 3,
     // After reactive releases, the executor waits this long with the
     // pathfinder idle before resuming the next skill. Separate knob from

@@ -59,7 +59,8 @@ final class MineNearbyIronToolReserveIntegrationSourceTest {
             "private ControlDecision failMineNearbyIron("
         );
 
-        assertTrue(count(source, "saveIronExposureLaneContinuation(run);") >= 2,
+        assertTrue(source.contains("saveIronExposureLaneContinuation(run, true);")
+                && source.contains("saveIronExposureLaneContinuation(run, false);"),
             "reserve feedback must save the active lane in addition to normal same-plane handoff");
         assertTrue(source.contains("tool_reserve_required"),
             "the client must expose the neutral reserve-feedback completion reason");

@@ -30,7 +30,7 @@ final class MineNearbyIronToolReserveLifecycleSourceTest {
 
         assertTrue(handoff.contains("captureIronExposureIdentityContinuation("));
         assertTrue(handoff.indexOf("captureIronExposureIdentityContinuation(")
-            < handoff.indexOf("saveIronExposureLaneContinuation(run);"),
+            < handoff.indexOf("saveIronExposureLaneContinuation(run, true);"),
             "the exact plane identity must be frozen even when lane suffix capture rejects");
         assertTrue(validation.contains("ironToolReserveIdentityContinuation"));
         assertTrue(validation.contains("continuation.headingName()"));
@@ -166,7 +166,7 @@ final class MineNearbyIronToolReserveLifecycleSourceTest {
         int request = boundary.indexOf("missionIronToolReserveRequestForNextLane(");
         int assessment = boundary.indexOf("MissionIronToolReservePolicy.assess(reserveRequest)");
         int handoff = boundary.indexOf("handoffMissionIronToolReserve(");
-        int continuation = boundary.indexOf("saveIronExposureLaneContinuation(run);");
+        int continuation = boundary.indexOf("saveIronExposureLaneContinuation(run, false);");
         assertTrue(request >= 0 && assessment > request && handoff > assessment,
             "the next-lane horizon must be assessed before the neutral restock handoff");
         assertTrue(continuation > handoff,

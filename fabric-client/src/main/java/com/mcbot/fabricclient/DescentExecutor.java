@@ -349,6 +349,10 @@ public final class DescentExecutor implements ObjectiveExecutor {
         if (finishedReason != null) {
             return new ControlDecision(shell.stopFrom(effective, finishedReason), InputState.stop());
         }
+        // A stale recovery intent must stop before it can take over the shaft or the workspace.
+        if (isForbiddenMissionIronRecoveryDescent(effective)) {
+            return rejectForbiddenMissionIronRecoveryDescent(effective, player, nowMs);
+        }
         shell.clearNavigationState();
 
         if (activeRun == null || !commandId.equals(activeRun.commandId)) {
@@ -5922,6 +5926,32 @@ public final class DescentExecutor implements ObjectiveExecutor {
             shell.stopFrom(effective, "descent_failed:" + classified),
             InputState.stop()
         );
+    }
+
+    static boolean isForbiddenMissionIronRecoveryDescent(BrainLink.Intent intent) {
+        return intent != null
+            && "descend_staircase".equals(intent.action())
+            && "mission:MINE_IRON_RECOVERY".equals(intent.reason());
+    }
+
+    /** Older brains can request a descent here. Leave the active controllers and retry state intact. */
+    ControlDecision rejectForbiddenMissionIronRecoveryDescent(
+        BrainLink.Intent effective,
+        ClientPlayerEntity player,
+        long nowMs
+    ) {
+        String commandId = effective.commandId() == null ? "" : effective.commandId();
+        String reason = ledger.reason(commandId);
+        if (reason == null) {
+            reason = "descent_failed:mine_iron_recovery_vertical_forbidden";
+            ledger.markComplete(commandId, reason);
+            shell.logger().warn(
+                "descent.failed instanceId={} commandId={} reason=mine_iron_recovery_vertical_forbidden start={} step=0 depth=0 depthReached=0 reroutes=0 openAirReroutes=0 hazardReroutes=0 stage=pre_admission elapsedMs=0",
+                shell.instanceId(), commandId, player == null ? "unknown" : player.getBlockPos().toShortString()
+            );
+            shell.completeCurrentCommand(commandId, reason, nowMs);
+        }
+        return new ControlDecision(shell.stopFrom(effective, reason), InputState.stop());
     }
 
     @Override

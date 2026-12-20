@@ -31,6 +31,7 @@ controls and ignores brain commands.
 - **Combat reflex** — fight or flee based on health, equipment, the selected threat and group size. See the [survival and combat field notes](field-notes.md) for controlled runs and limits.
 - **Motion authority** — a single writer for movement, look, and interaction, with smoothed route following and replay-pinned baselines.
 - **Descent & recovery** — mine-through descent, controlled safe-fall, fluid-breach sealing, a mining-workspace lifecycle, and canonical surface return.
+- **[Underground iron mining](#returning-to-the-tunnel-after-a-tool-change)** — find a short route out of the workspace and return to the saved tunnel end after replacing a pickaxe.
 - **Spatial memory** — trajectory-retrace returns, a mined-region atlas, and per-world memory that survives across commands.
 - **Optional detours** — [evaluate village and iron-golem opportunities](#optional-detours-and-world-memory) while pursuing a mission.
 
@@ -169,6 +170,39 @@ In [30 historical attempts across six builds](../research/fabric/README.md),
 four runs recorded an iron pickaxe craft and none finished the full mission.
 The 17 controlled workstation cases on that page test individual actions
 such as opening a furnace with a full hotbar.
+
+### Returning to the tunnel after a tool change
+
+During iron recovery at Y=13–16, the bot looks for a new lane on the
+same level. Suppose it plans to mine 12 blocks east from the tunnel end
+but needs a new stone pickaxe, so it walks back to the crafting table.
+Measuring 12 blocks east from the table would send it somewhere else.
+The mission keeps the original destination while the client makes the trip.
+
+1. **Leave the workspace.** If the usual mining lane is blocked, the
+   [connector planner](src/main/java/com/mcbot/fabricclient/IronWorkspacePlaneBootstrapPlanner.java)
+   can search once from the verified work area. It expands at most 128
+   search nodes and allows up to seven steps, two turns and eight block
+   breaks on the same level.
+   It checks travel in both directions and protects the return trail.
+   A `no_safe_connector` result leaves the bot in place.
+2. **Replace the pickaxe.** The client records the tunnel end, follows
+   the saved route to the table and checks that it used the same table
+   and gained a stone pickaxe. Opening a crafting screen alone cannot
+   authorize the return.
+3. **Resume at the saved block.** The [return checks](src/main/java/com/mcbot/fabricclient/MiningWorkspaceRecoveryFrontierResumePolicy.java)
+   require the expected command, world and route, plus dry footing,
+   headroom and stable support at the exact tunnel end. If crafting at
+   a nearby table moved the bot and it has no verified route back, it
+   rejects that recovery. A successful return uses the remaining mining
+   budget and cannot start a new descent.
+
+These steps run automatically during iron mining. To see the difference
+between a controlled test and a complete mission, read the
+[recorded return trip](../research/fabric/README.md#returning-to-the-mine-after-replacing-a-tool).
+The [offline integration test](src/test/java/com/mcbot/fabricclient/MineNearbyIronExposureIntegrationTest.java)
+checks the bot at the table and again at the tunnel end before it chooses
+the next lane.
 
 ### Provider-free Phase-A descent lifetime
 

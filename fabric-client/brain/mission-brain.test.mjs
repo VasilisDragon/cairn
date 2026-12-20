@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { THRESHOLDS, expectedObjective } from './mission-planner.js';
+import { THRESHOLDS, expectedObjective, ironAcquisitionToolBudget } from './mission-planner.js';
 import { createMissionBrainHandler } from './mission-brain.js';
 import { applyAction, createInitialState } from './mission-sim.js';
 import {
@@ -1596,6 +1596,124 @@ test('handler attaches mining target hints without rewriting them to gather hint
 
 test('handler requires an injected complete function', () => {
   assert.throws(() => createMissionBrainHandler({}), /requires opts\.complete/);
+});
+
+function ironLaneState() {
+  return createInitialState({
+    stonePickaxes: 2, totalStonePickaxeRemaining: 200, stoneSwords: 1, sticks: 16,
+    logs: 8, cobblestone: 12, tablePlaced: true, furnaces: 1, furnacePlaced: true,
+    fuel: 8, atIronDepth: true, x: 20, y: 14, z: 30, yaw: 0,
+  });
+}
+
+test('a stalled iron lane gets one recovery command and hands its endpoint to one ordinary command', async () => {
+  let now = 1000;
+  const signals = [];
+  const handle = createMissionBrainHandler({
+    complete: oracleBrain(), emit: s => signals.push(s), now: () => now, stallTimeoutMs: 1000,
+    targetHints: [{ action: 'mine_nearby_iron', x: 2, y: 10, z: 4 }],
+  });
+  const ready = ironLaneState();
+  const mine = await handle('lanes', ready);
+  now += 1000;
+  const recovery = await handle('lanes', { ...ready, currentCommandId: mine.commandId });
+  assert.equal(recovery.action, 'mine_nearby_iron');
+  assert.equal(recovery.reason, 'mission:MINE_IRON_RECOVERY');
+  assert.notEqual(recovery.commandId, mine.commandId);
+  assert.deepEqual([recovery.targetX, recovery.targetY, recovery.targetZ], [32, undefined, 30]);
+  const arrived = { ...ready, x: 32, z: 27, currentCommandId: recovery.commandId };
+  now += 1500;
+  assert.deepEqual(await handle('lanes', { ...arrived, rawIron: 1 }), recovery);
+  const receipt = {
+    ...arrived, rawIron: 1, currentCommandId: undefined, currentCommandCompleted: true,
+    currentCommandCompletionReason: 'mine_nearby_iron_complete:same_plane_continue',
+  };
+  for (const currentCommandId of [undefined, mine.commandId, 'foreign']) {
+    assert.deepEqual(await handle('lanes', { ...receipt, currentCommandId }), recovery);
+  }
+  const completed = { ...receipt, activeNavigationCommandId: recovery.commandId };
+  const next = await handle('lanes', completed);
+  assert.equal(next.action, 'mine_nearby_iron');
+  assert.equal(next.reason, 'mission:MINE_IRON');
+  assert.equal(new Set([mine, recovery, next].map(c => c.commandId)).size, 3);
+  assert.deepEqual([next.targetX, next.targetZ], [44, 27]);
+  assert.equal(next.remainingMissionIronCount, recovery.remainingMissionIronCount - 1);
+  now += 1500;
+  assert.deepEqual(await handle('lanes', completed), next);
+  assert.deepEqual(await handle('lanes', { ...arrived, rawIron: 1 }), next);
+  assert.deepEqual(await handle('lanes', {
+    ...completed, currentCommandCompletionReason: 'mine_nearby_iron_failed:mine_nearby_iron_plane_exhausted',
+  }), next);
+  assert.equal(signals.filter(s => s.evt === 'mission.objective.failed').length, 1);
+  const exhausted = await handle('lanes', {
+    ...receipt, currentCommandId: next.commandId,
+    currentCommandCompletionReason: 'mine_nearby_iron_failed:mine_nearby_iron_search_epoch_exhausted',
+  });
+  assert.equal(exhausted.missionObjective, 'ABORTED');
+  assert.ok(signals.some(s => s.evt === 'mission.objective.exhausted' && s.reason === 'search_epoch_budget'));
+  assert.equal(signals.filter(s => s.evt === 'mission.iron_search.direction_rotated').length, 1);
+});
+
+test('iron recovery preserves the frontier through restocking and spends only the lane reserve', async () => {
+  const signals = [];
+  const handle = createMissionBrainHandler({ complete: oracleBrain(), emit: s => signals.push(s) });
+  const ready = ironLaneState();
+  const mine = await handle('tools', ready);
+  const shortage = { ...ready, stonePickaxes: 0, totalStonePickaxeRemaining: 0, currentCommandCompleted: true };
+  const exhausted = {
+    ...shortage, currentCommandId: mine.commandId,
+    currentCommandCompletionReason: 'mine_nearby_iron_failed:mine_nearby_iron_plane_exhausted',
+  };
+  const prep = await handle('tools', exhausted);
+  assert.equal(prep.action, 'craft_stone_pickaxe');
+  assert.deepEqual(await handle('tools', exhausted), prep);
+  const crafted = {
+    ...ready, x: 4, z: 6, stonePickaxes: 1,
+    totalStonePickaxeRemaining: ironAcquisitionToolBudget(ready).laneRequiredDurability,
+    currentCommandId: prep.commandId, currentCommandCompleted: true,
+    currentCommandCompletionReason: 'craft_stone_pickaxe_complete:craft_stone_pickaxe_typed_delta_verified',
+  };
+  assert.deepEqual(await handle('tools', { ...crafted, currentCommandId: mine.commandId }), prep);
+  assert.deepEqual(await handle('tools', { ...crafted, currentCommandCompleted: false }), prep);
+  const recovery = await handle('tools', crafted);
+  assert.equal(recovery.reason, 'mission:MINE_IRON_RECOVERY');
+  assert.deepEqual([recovery.targetX, recovery.targetZ], [32, 30]);
+  const receipt = {
+    ...shortage, currentCommandId: recovery.commandId,
+    currentCommandCompletionReason: 'mine_nearby_iron_complete:tool_reserve_required',
+  };
+  const restock = await handle('tools', receipt);
+  assert.equal(restock.action, 'craft_stone_pickaxe');
+  assert.notEqual(restock.commandId, prep.commandId);
+  assert.deepEqual(await handle('tools', receipt), restock);
+  assert.equal(signals.filter(s => s.evt === 'mission.iron_search.direction_rotated').length, 1);
+});
+
+test('iron recovery respects the original wall clock and yields to observed inventory', async () => {
+  for (const rawIron of [0, 3]) {
+    let now = 0;
+    const signals = [];
+    const handle = createMissionBrainHandler({
+      complete: oracleBrain(), emit: s => signals.push(s), now: () => now, objectiveWallClockMs: 4000,
+    });
+    const ready = ironLaneState();
+    const first = await handle('iron', ready);
+    now = 1000;
+    const failed = {
+      ...ready, currentCommandId: first.commandId, currentCommandCompleted: true,
+      currentCommandCompletionReason: 'mine_nearby_iron_failed:mine_nearby_iron_plane_exhausted',
+    };
+    const recovery = await handle('iron', failed);
+    now = 3999;
+    assert.deepEqual(await handle('iron', failed), recovery);
+    now = 4000;
+    const out = await handle('iron', {
+      ...ready, rawIron, currentCommandId: recovery.commandId, currentCommandCompleted: true,
+      currentCommandCompletionReason: 'mine_nearby_iron_complete:same_plane_continue',
+    });
+    assert.equal(out.missionObjective, rawIron ? 'SMELT_IRON' : 'ABORTED');
+    assert.equal(signals.filter(s => s.reason === 'iron_search_wall_clock').length, rawIron ? 0 : 1);
+  }
 });
 
 test('handler reuses the commandId while the command runs, mints a new one when it completes', async () => {

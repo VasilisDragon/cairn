@@ -341,7 +341,11 @@ class MiningWorkspaceTransactionTest {
             "smelt_raw_iron_complete:typed_delta"
         ));
         assertTrue(MiningWorkspaceTransaction.resumeAction("mine_nearby_iron", "mission:MINE_IRON"));
-        assertTrue(MiningWorkspaceTransaction.resumeAction(
+        assertFalse(MiningWorkspaceTransaction.resumeAction(
+            "mine_nearby_iron",
+            "mission:MINE_IRON_RECOVERY"
+        ));
+        assertFalse(MiningWorkspaceTransaction.resumeAction(
             "descend_staircase",
             "mission:MINE_IRON_RECOVERY"
         ));

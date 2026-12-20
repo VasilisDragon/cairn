@@ -19,7 +19,7 @@ class MiningWorkspaceBreadcrumbGapStateTest {
         assertTrue(MiningWorkspaceBreadcrumbGapState.Context.FIELDKIT_RETURN.admits(
             "mine_nearby_iron", "mission:MINE_IRON"));
         assertTrue(MiningWorkspaceBreadcrumbGapState.Context.MINE_IRON_RECOVERY.admits(
-            "descend_staircase", "mission:MINE_IRON_RECOVERY"));
+            "mine_nearby_iron", "mission:MINE_IRON_RECOVERY"));
         assertTrue(MiningWorkspaceBreadcrumbGapState.Context.TRANSACTION_ADMISSION.admits(
             "smelt_raw_iron", "mission:SMELT_IRON"));
 
@@ -29,6 +29,8 @@ class MiningWorkspaceBreadcrumbGapStateTest {
             "mine_nearby_stone", "mission:MINE_STONE"));
         assertFalse(MiningWorkspaceBreadcrumbGapState.Context.MINE_IRON_RECOVERY.admits(
             "descend_staircase", "mission:DESCEND_RECOVERY"));
+        assertFalse(MiningWorkspaceBreadcrumbGapState.Context.MINE_IRON_RECOVERY.admits(
+            "descend_staircase", "mission:MINE_IRON_RECOVERY"));
         assertFalse(MiningWorkspaceBreadcrumbGapState.Context.TRANSACTION_ADMISSION.admits(
             "navigate_to_point", "mission:RETURN_SURFACE"));
     }

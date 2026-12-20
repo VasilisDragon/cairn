@@ -16,9 +16,11 @@ import java.util.Set;
  */
 final class MissionIronToolReservePolicy {
     static final int MAX_PROJECTED_LANE_BREAKS = 30;
+    static final int MAX_WORKSPACE_BOOTSTRAP_PROJECTED_BREAKS = 32;
     static final int MAX_CURRENT_COMMAND_RAW_TARGET = 8;
     static final int MAX_EXISTING_VEIN_EXTRA_ALLOWANCE = 8;
     static final int MAX_FROZEN_LANE_REQUIREMENT = 46;
+    static final int MAX_WORKSPACE_BOOTSTRAP_FROZEN_REQUIREMENT = 48;
     static final int MAX_REMAINING_MISSION_IRON_COUNT = 64;
     static final int MAX_RESERVED_IRON_PICKAXE_COUNT = 2;
     static final int MAX_RESERVED_IRON_PICKAXE_DURABILITY_FLOOR = 250;
@@ -53,11 +55,27 @@ final class MissionIronToolReservePolicy {
     record FrozenLaneHorizon(
         int remainingProjectedLaneBreaks,
         int remainingCurrentCommandRawTarget,
-        int remainingExistingVeinExtraAllowance
+        int remainingExistingVeinExtraAllowance,
+        boolean workspaceBootstrap
     ) {
+        FrozenLaneHorizon(
+            int remainingProjectedLaneBreaks,
+            int remainingCurrentCommandRawTarget,
+            int remainingExistingVeinExtraAllowance
+        ) {
+            this(
+                remainingProjectedLaneBreaks,
+                remainingCurrentCommandRawTarget,
+                remainingExistingVeinExtraAllowance,
+                false
+            );
+        }
+
         int requiredDurability() {
             if (!valid()) {
-                return MAX_FROZEN_LANE_REQUIREMENT;
+                return workspaceBootstrap
+                    ? MAX_WORKSPACE_BOOTSTRAP_FROZEN_REQUIREMENT
+                    : MAX_FROZEN_LANE_REQUIREMENT;
             }
             return remainingProjectedLaneBreaks
                 + remainingCurrentCommandRawTarget
@@ -65,8 +83,11 @@ final class MissionIronToolReservePolicy {
         }
 
         boolean valid() {
+            int projectedBreakLimit = workspaceBootstrap
+                ? MAX_WORKSPACE_BOOTSTRAP_PROJECTED_BREAKS
+                : MAX_PROJECTED_LANE_BREAKS;
             return remainingProjectedLaneBreaks >= 0
-                && remainingProjectedLaneBreaks <= MAX_PROJECTED_LANE_BREAKS
+                && remainingProjectedLaneBreaks <= projectedBreakLimit
                 && remainingCurrentCommandRawTarget >= 0
                 && remainingCurrentCommandRawTarget <= MAX_CURRENT_COMMAND_RAW_TARGET
                 && remainingExistingVeinExtraAllowance >= 0

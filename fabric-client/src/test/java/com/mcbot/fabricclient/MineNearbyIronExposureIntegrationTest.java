@@ -4,6 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mcbot.fabricclient.MiningWorkspaceRecoveryFrontierResumePolicy.RecoveryRequest;
+import com.mcbot.fabricclient.MiningWorkspaceRecoveryFrontierResumePolicy.TableReuseEvidence;
+import com.mcbot.fabricclient.MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity;
+import com.mcbot.fabricclient.MiningWorkspaceTraversalController.Observation;
+import com.mcbot.fabricclient.MiningWorkspaceTraversalController.Outcome;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,6 +24,66 @@ final class MineNearbyIronExposureIntegrationTest {
 
     private static VoxelCell cell(int x) {
         return new VoxelCell(x, 14, 0);
+    }
+
+    @Test
+    void restockReturnsToTheFrontierBeforePlanningTheRotatedLaneWithTheRemainingBudget() {
+        var frontier = cell(0);
+        var table = new VoxelCell(0, 14, 1);
+        var atlas = new IronProspectAtlas();
+        int epoch = atlas.beginEpoch();
+        atlas.accountCommand(37, 41_000L);
+        // The direct west lane was already mined. The table blocks the southern connector.
+        assertTrue(atlas.rememberLane(new IronProspectAtlas.LaneSignature(14, 0, 0, -1, 0, 12)));
+
+        var trip = new MiningWorkspaceTransaction();
+        String craft = "mission-restock";
+        assertTrue(trip.start("base", craft, "craft_stone_pickaxe", "mission:MINE_IRON",
+            frontier, List.of(frontier, table), List.of(table, frontier), 2, 1, 1, true, 1000));
+        var priorHeading = new StaircaseDescentPlanner.Direction2d(0, -1, "north");
+        var identity = new TransactionIdentity(craft, trip.originalAction(), trip.objectiveReason(),
+            new Object(), "minecraft:overworld", trip.workspaceId(), trip.workspaceSessionRevision(),
+            trip.workspaceTrailRevision(), epoch, "plane", priorHeading, trip.frontier());
+        var resume = new MiningWorkspaceRecoveryFrontierResumeState();
+        resume.begin(identity);
+        var returned = trip.traversal().tick(Observation.centered(table, true, true), table::equals, 1100);
+        assertEquals(Outcome.RETURNED, returned.outcome());
+        trip.markReturned();
+        trip.observeResidentCommand(craft, trip.originalAction(), trip.objectiveReason());
+        resume.observeExactTableReuse(new TableReuseEvidence(
+            craft, trip.workspaceId(), trip.residentWorkstation(craft), trip.markReused(craft)));
+        assertTrue(resume.observeFrozenCraftCompletion(
+            craft, MiningWorkspaceRecoveryFrontierResumePolicy.TYPED_STONE_PICK_COMPLETION).armed());
+
+        var request = new RecoveryRequest("mission-recovery", "mine_nearby_iron", "mission:MINE_IRON_RECOVERY",
+            -12.0, null, 0.0, trip.atWorkspace(), identity, trip.resumeRoute());
+        assertFalse(MiningWorkspaceTransaction.resumeAction(request.action(), request.reason()));
+        assertTrue(resume.recordResumeStarted(resume.assessRecovery(request)));
+        assertTrue(trip.beginResume(request.commandId(), returned.waypoint(), 1200));
+        var live = new RecoveryRequest(request.commandId(), request.action(), request.reason(),
+            request.targetX(), request.targetY(), request.targetZ(), trip.atWorkspace(), identity, trip.resumeRoute());
+        assertTrue(resume.recordFrontierArrival(live, table, true, true, true, true).neutralFailure());
+        var step = trip.traversal().tick(Observation.centered(frontier, true, true), frontier::equals, 1300);
+        assertEquals(Outcome.RESUMED, step.outcome());
+        var arrival = resume.recordFrontierArrival(live, step.waypoint(), true, true, true, true);
+        assertTrue(arrival.restored());
+
+        var command = arrival.recovery();
+        var admission = MissionIronProductiveBandRecoveryPolicy.assess(new MissionIronProductiveBandRecoveryPolicy.Request(
+            command.action(), command.reason(), command.commandId(), step.waypoint(),
+            command.targetX(), command.targetY(), command.targetZ(), true, true, true, true, true,
+            atlas.epoch(), atlas.remainingBlocks(), atlas.remainingActiveMs()), command.frontier());
+        assertTrue(admission.admitted(), admission.reason());
+        assertEquals(epoch, admission.epoch());
+        assertEquals(IronProspectAtlas.DEFAULT_BLOCK_LIMIT - 37, admission.remainingBlocks());
+        assertEquals(IronProspectAtlas.DEFAULT_TIME_LIMIT_MS - 41_000L, admission.remainingActiveMs());
+        var heading = IronRecoveryResumeHeadingPolicy.select(true, admission.heading(), priorHeading);
+        var terrain = new MissionIronRecoveryLaneBoundaryPolicyTest.Terrain(frontier, table);
+        var lane = IronExposureLanePlanner.planProductiveBandRecovery(
+            IronExposureLanePlanner.Request.fromAtlas(admission.feet(), heading, terrain, atlas, false, false));
+        assertTrue(lane.selected(), lane.reason());
+        assertEquals(command.heading(), lane.plan().heading());
+        assertEquals(new VoxelCell(-12, 14, -3), lane.plan().completeRoute().getLast());
     }
 
     @Test
@@ -78,7 +143,7 @@ final class MineNearbyIronExposureIntegrationTest {
     void neutralBoundaryPersistsFrozenLaneAndPreservesEpoch() throws IOException {
         String source = Files.readString(CLIENT_SOURCE).replace("\r\n", "\n");
 
-        assertTrue(source.contains("saveIronExposureLaneContinuation(run);"));
+        assertTrue(source.contains("saveIronExposureLaneContinuation(run, false);"));
         assertTrue(source.contains("restoreIronExposureLaneContinuation(run, player, nowMs);"));
         assertTrue(source.contains("ironProspectAtlas.registerPlan("));
         assertTrue(source.contains("|| \"same_plane_continue\".equals(reason)"));

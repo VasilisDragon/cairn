@@ -658,9 +658,13 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         new MissionStoneEntryPlanMemory();
     private MineNearbyIronRun activeMineNearbyIron = null;
     private final IronProspectAtlas ironProspectAtlas = new IronProspectAtlas();
+    private final IronWorkspacePlaneBootstrapState ironWorkspacePlaneBootstrapState =
+        new IronWorkspacePlaneBootstrapState();
     private int ironExposureLoggedEpoch = -1;
     private String ironExposureLoggedPlaneId = "";
     private IronExposureLaneContinuation ironExposureLaneContinuation = null;
+    private int productiveBandRecoverySequenceEpoch = -1;
+    private long productiveBandRecoverySequenceStartedAtMs = 0L;
     private final MiningWorkspaceStore miningWorkspaceStore = new MiningWorkspaceStore();
     private final MiningWorkspaceBreadcrumbGapReconciler miningWorkspaceBreadcrumbGapReconciler =
         new MiningWorkspaceBreadcrumbGapReconciler(instanceId, LOGGER, miningWorkspaceStore);
@@ -673,6 +677,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     private IronToolReserveRestockContext ironToolReserveRestockContext = null;
     private IronExposureIdentityContinuation ironToolReserveIdentityContinuation = null;
     private IronToolReserveResumeContinuation ironToolReserveResumeContinuation = null;
+    private final MiningWorkspaceRecoveryFrontierResumeState miningWorkspaceRecoveryFrontierResumeState =
+        new MiningWorkspaceRecoveryFrontierResumeState();
+    private String lastVerifiedCraft3x3TableCommandId = "";
+    private BlockPos lastVerifiedCraft3x3TableTarget = null;
     private final Set<String> attemptedMiningWorkspaceTransactionCommandIds = boundedFifoSet(512);
     private final Set<String> extendedMiningWorkspaceRecoveryCommandIds = boundedFifoSet(512);
     private final Set<String> reconciledMiningWorkspaceRecoveryCommandIds = boundedFifoSet(512);
@@ -1765,7 +1773,6 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 return;
             }
             clearSurfaceReturnState();
-            clearMissionIronRunLifecycleState(activeMineNearbyIron);
             clearMissionIronExposureState();
             if (farPerceptionWorld != null) {
                 clearPerceptionWorld();
@@ -1849,6 +1856,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
 
         if (player.getHealth() <= 0.0F || player.isDead()) {
+            clearMissionIronExposureState();
             villageOpportunityExecutor.clearForLifecycle(
                 client, player, nowMs, "dead_or_zero_health");
             gazeAuthority.commit(player, null, nowMs);
@@ -1998,11 +2006,23 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         brainLink.poll(snapshotJson, nowMs);
         BrainLink.Intent effective = brainLink.effectiveIntent(nowMs);
-        villageOpportunityExecutor.observeEffectiveIntentHandoff(
-            client, player, effective, nowMs);
-        boolean villageHandoffPending =
-            villageOpportunityExecutor.handoffCleanupPending();
-        if (!villageHandoffPending) {
+        parkActiveMissionIronRunOnIntentTransition(effective, nowMs);
+        observeProactiveIronRecoveryPreparationIntent(client, effective);
+        boolean forbiddenMissionIronRecoveryDescent =
+            DescentExecutor.isForbiddenMissionIronRecoveryDescent(effective);
+        if (forbiddenMissionIronRecoveryDescent) {
+            // This compatibility rejection must precede every observer. In particular, the stale
+            // command may not be admitted into the canonical surface trail or workspace recovery
+            // memory before DescentExecutor gets its normal registry tick below.
+            descentExecutor.rejectForbiddenMissionIronRecoveryDescent(effective, player, nowMs);
+        }
+        if (!forbiddenMissionIronRecoveryDescent) {
+            villageOpportunityExecutor.observeEffectiveIntentHandoff(
+                client, player, effective, nowMs);
+        }
+        boolean villageHandoffPending = !forbiddenMissionIronRecoveryDescent
+            && villageOpportunityExecutor.handoffCleanupPending();
+        if (!villageHandoffPending && !forbiddenMissionIronRecoveryDescent) {
             observeSurfaceReturnTrail(client, player, effective, nowMs);
         }
         BrainLink.Diagnostics brainDiagnostics = brainLink.diagnostics(nowMs);
@@ -3147,6 +3167,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     }
 
     private ControlDecision resolveControl(MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent effective, long nowMs) {
+        if (DescentExecutor.isForbiddenMissionIronRecoveryDescent(effective)) {
+            return descentExecutor.resolve(client, player, effective, nowMs);
+        }
         if (!isGatherTree(effective) && activeGatherTree != null) {
             clearGatherTreeExecutionState(activeGatherTree);
             activeGatherTree = null;
@@ -3162,7 +3185,6 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (workspaceTransaction != null) {
             return workspaceTransaction;
         }
-        observeMiningWorkspaceRecoveryBreadcrumb(client, player, effective);
         ControlDecision shaftResume = resolveMissionStoneShaftResume(
             client, player, effective, nowMs);
         if (shaftResume != null) {
@@ -10550,11 +10572,24 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         MineNearbyIronRun activeRun = activeMineNearbyOreRun(oreKind);
         if (activeRun == null || !commandId.equals(activeRun.commandId)) {
             if (oreKind == OreKind.IRON && activeRun != null) {
-                clearMissionIronOwnedDropState(activeRun);
+                boolean frozenReplacement = freezeMissionIronRunAtCommandTransition(
+                    activeRun,
+                    effective,
+                    nowMs,
+                    "resolver_mismatch_fail_safe"
+                );
+                if (frozenReplacement) {
+                    ironExposureLaneContinuation = null;
+                    clearMiningWorkspaceTravel(activeRun);
+                    clearMissionIronRunLifecycleState(activeRun);
+                } else {
+                    clearMissionIronOwnedDropState(activeRun);
+                }
             }
             int targetDelta = mineNearbyOreTargetDelta(oreKind, player);
             activeRun = new MineNearbyIronRun(
                 commandId,
+                effective.reason(),
                 inventory.itemCount(),
                 targetDelta,
                 nowMs,
@@ -10581,33 +10616,32 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             ? oreKind.timeoutMs + oreKind.timeoutMs / 2
             : oreKind.timeoutMs;
         if (oreKind == OreKind.IRON) {
-            BlockPos feet = player.getBlockPos();
-            boolean reset = ironProspectAtlas.observeContext(
-                System.identityHashCode(client.world),
-                client.world.getRegistryKey().getValue().toString(),
-                feet.getX(),
-                feet.getY(),
-                feet.getZ()
+            ControlDecision contextPreflight = preflightMineNearbyIronContext(
+                client,
+                player,
+                effective,
+                run,
+                inventory,
+                nowMs
             );
-            ironProspectAtlas.beginEpoch();
-            if (reset) {
-                clearMissionIronRunLifecycleState(run);
-                ironExposureLoggedEpoch = -1;
-                ironExposureLoggedPlaneId = "";
-                ironExposureLaneContinuation = null;
-                pendingIronToolReservePreparation = null;
-                ironToolReserveRestockContext = null;
-                ironToolReserveIdentityContinuation = null;
-                ironToolReserveResumeContinuation = null;
-                LOGGER.info(
-                    "mine_nearby_iron.atlas.reset instanceId={} commandId={} reason=context_change origin={}",
-                    instanceId,
-                    commandId,
-                    feet.toShortString()
-                );
+            if (contextPreflight != null) {
+                return contextPreflight;
+            }
+            ControlDecision recoveryAdmission = admitMissionIronProductiveBandRecovery(
+                client,
+                player,
+                effective,
+                run,
+                inventory,
+                nowMs
+            );
+            if (recoveryAdmission != null) {
+                return recoveryAdmission;
             }
             restoreIronToolReserveResumeContinuation(client, player, run, nowMs);
-            restoreIronExposureLaneContinuation(run, player, nowMs);
+            if (!run.productiveBandRecovery) {
+                restoreIronExposureLaneContinuation(run, player, nowMs);
+            }
             logIronAtlasSaturation(run);
             observeMiningWorkspaceContext(client, run);
             if (run.workspaceTravel.active()) {
@@ -10623,12 +10657,22 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     return workspaceTravel;
                 }
             } else if (!run.fieldKitRecoveryActive && !run.fieldKitRetrieveTablePending) {
-                observeMiningWorkspaceBreadcrumb(
+                MiningWorkspaceBreadcrumbGapReconciler.Observation breadcrumbObservation =
+                    observeMiningWorkspaceBreadcrumb(
                     client,
                     player,
                     effective,
-                    MiningWorkspaceBreadcrumbGapState.Context.MINE_NEARBY_IRON
+                    run.productiveBandRecovery
+                        ? MiningWorkspaceBreadcrumbGapState.Context.MINE_IRON_RECOVERY
+                        : MiningWorkspaceBreadcrumbGapState.Context.MINE_NEARBY_IRON
                 );
+                if (run.productiveBandRecovery) {
+                    logMiningWorkspaceRecoveryBreadcrumb(
+                        player,
+                        effective,
+                        breadcrumbObservation
+                    );
+                }
             }
             observeMissionIronExposurePlaneAdmission(client, player, effective, run, nowMs);
         }
@@ -10926,6 +10970,13 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             if (currentTargetDecision.action() == MineNearbyIronTargetPlanner.Action.TARGET_CLEARED_IRON
                 || currentTargetDecision.action() == MineNearbyIronTargetPlanner.Action.TARGET_CLEARED_PROSPECT) {
                 BlockPos completedTarget = run.currentTarget;
+                recordVerifiedIronExposureRemoval(
+                    run,
+                    oreKind,
+                    currentTargetDecision.action()
+                        == MineNearbyIronTargetPlanner.Action.TARGET_CLEARED_IRON,
+                    completedTarget
+                );
                 if (currentTargetDecision.action() == MineNearbyIronTargetPlanner.Action.TARGET_CLEARED_IRON) {
                     run.lastBrokenTarget = completedTarget;
                     if (missionIronOwnedDropRequired(run, oreKind)) {
@@ -11252,6 +11303,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (breakDecision.action() == MineNearbyIronTargetPlanner.Action.BREAK_DONE_IRON
             || breakDecision.action() == MineNearbyIronTargetPlanner.Action.BREAK_DONE_PROSPECT) {
             BlockPos completedProspectCell = run.currentProspectCell;
+            recordVerifiedIronExposureRemoval(
+                run,
+                oreKind,
+                breakDecision.action() == MineNearbyIronTargetPlanner.Action.BREAK_DONE_IRON,
+                target
+            );
             run.lastBrokenTarget = target;
             run.currentTarget = null;
             run.currentProspectCell = null;
@@ -11593,7 +11650,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 && isSafeIronExposureCurrentStance(client, feet)) {
                 logMissionIronOwnedDropPlaneRestored(
                     run, feet, nowMs, "direct_inventory_pickup");
-                finishMissionIronOwnedDropRecovery(run);
+                finishMissionIronOwnedDropRecovery(run, nowMs);
                 return new ControlDecision(
                     stopFrom(effective, "mine_nearby_iron_owned_drop_plane_restored"),
                     InputState.stop()
@@ -11891,7 +11948,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (step.outcome() == IronOwnedDropPlaneController.Outcome.COMPLETED) {
             logMissionIronOwnedDropPlaneRestored(
                 run, voxelFeet(player), nowMs, step.reason());
-            finishMissionIronOwnedDropRecovery(run);
+            finishMissionIronOwnedDropRecovery(run, nowMs);
             return new ControlDecision(
                 stopFrom(effective, "mine_nearby_iron_owned_drop_plane_restored"),
                 InputState.stop()
@@ -12163,12 +12220,71 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         );
     }
 
-    private void finishMissionIronOwnedDropRecovery(MineNearbyIronRun run) {
+    private void finishMissionIronOwnedDropRecovery(MineNearbyIronRun run, long nowMs) {
         if (run == null) {
             return;
         }
+        resumeIronWorkspacePlaneBootstrapTraversalLiveness(run, nowMs);
         clearMissionIronOwnedDropState(run);
         run.lastBrokenTarget = null;
+    }
+
+    private static void recordVerifiedIronExposureRemoval(
+        MineNearbyIronRun run,
+        OreKind oreKind,
+        boolean ironOre,
+        BlockPos removedBlock
+    ) {
+        if (!missionIronExposurePlaneActive(run, oreKind)) {
+            return;
+        }
+        run.verifiedIronExposureBreakRevision.recordVerifiedRemoval();
+        if (workspacePlaneBootstrapConnectorBodyContains(run, removedBlock)) {
+            run.workspacePlaneBootstrapVerifiedConnectorBreaks++;
+            if (ironOre) {
+                // Every connector body block consumes the existing command/epoch block budget.
+                // Ordinary prospect removals increment below in their established terminal path;
+                // ore removals need this explicit charge because they otherwise count only as
+                // acquired resources.
+                run.prospectBlocksBroken++;
+            }
+        }
+        if (ironOre && run.workspacePlaneBootstrapPlan != null) {
+            // Owned-drop acquisition owns subsequent ticks.  Freeze only traversal-relative
+            // liveness while it is away from the lane; command/epoch clocks and block budgets keep
+            // running and remain authoritative.
+            run.workspacePlaneBootstrapTraversalLivenessPaused = true;
+        }
+    }
+
+    private static boolean workspacePlaneBootstrapConnectorBodyContains(
+        MineNearbyIronRun run,
+        BlockPos block
+    ) {
+        if (run == null || block == null || run.workspacePlaneBootstrapPlan == null
+            || run.workspacePlaneBootstrapReachedLogged) {
+            return false;
+        }
+        for (VoxelCell stance : run.workspacePlaneBootstrapPlan.connector()) {
+            if (block.getX() == stance.x()
+                && block.getZ() == stance.z()
+                && (block.getY() == stance.y() || block.getY() == stance.y() + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void resumeIronWorkspacePlaneBootstrapTraversalLiveness(
+        MineNearbyIronRun run,
+        long nowMs
+    ) {
+        if (run == null || !run.workspacePlaneBootstrapTraversalLivenessPaused) {
+            return;
+        }
+        run.workspacePlaneBootstrapTraversalLivenessPaused = false;
+        run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+        run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
     }
 
     private ControlDecision rejectMissionIronOwnedDrop(
@@ -12249,6 +12365,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return;
         }
         clearMissionIronOwnedDropState(run);
+        blockBreakController.reset();
         run.currentTarget = null;
         run.currentTargetIron = false;
         run.currentProspectCell = null;
@@ -12263,6 +12380,35 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         run.exposurePlaneOrigin = null;
         run.exposurePlaneRegion = null;
         run.exposureLastLaneHeading = null;
+        run.workspacePlaneBootstrapPlan = null;
+        run.workspacePlaneBootstrapProspectBlocksBefore = 0;
+        run.workspacePlaneBootstrapVerifiedConnectorBreaks = 0;
+        run.workspacePlaneBootstrapEpochBlocksBefore = 0;
+        run.workspacePlaneBootstrapBreadcrumbsBefore = 0;
+        run.workspacePlaneBootstrapAtlasCellsBefore = 0;
+        run.workspacePlaneBootstrapAtlasLanesBefore = 0;
+        run.workspacePlaneBootstrapAtlasConnectorsBefore = 0;
+        run.workspacePlaneBootstrapTrailRevisionBefore = 0L;
+        run.workspacePlaneBootstrapLastValidatedBreakRevision = 0L;
+        run.workspacePlaneBootstrapReachedLogged = false;
+        run.workspacePlaneBootstrapLastProgressAtMs = 0L;
+        run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+        run.workspacePlaneBootstrapTraversalLivenessPaused = false;
+        clearMissionIronProductiveBandRecoveryState(run);
+    }
+
+    private static void clearMissionIronProductiveBandRecoveryState(MineNearbyIronRun run) {
+        if (run == null) {
+            return;
+        }
+        if (run.productiveBandRecovery) {
+            run.prospectDirection = null;
+        }
+        run.productiveBandRecovery = false;
+        run.productiveBandRecoveryDecision = null;
+        run.productiveBandRecoveryStartedLogged = false;
+        run.productiveBandRecoveryLaneLogged = false;
+        run.productiveBandRecoveryTerminalLogged = false;
     }
 
     private ControlDecision maybeResolveProactiveMineNearbyIronToolRecovery(
@@ -12341,10 +12487,13 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 0,
                 run.prospectBlocksBroken - run.exposureLaneProspectBlocksBefore
             );
+            int projectedBreakLimit = run.workspacePlaneBootstrapPlan == null
+                ? MissionIronToolReservePolicy.MAX_PROJECTED_LANE_BREAKS
+                : MissionIronToolReservePolicy.MAX_WORKSPACE_BOOTSTRAP_PROJECTED_BREAKS;
             laneBreaks = Math.max(
                 0,
                 Math.min(
-                    MissionIronToolReservePolicy.MAX_PROJECTED_LANE_BREAKS,
+                    projectedBreakLimit,
                     run.exposureLanePlan.projectedBreaks() - laneBreaksCompleted
                 )
             );
@@ -12372,7 +12521,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             new MissionIronToolReservePolicy.FrozenLaneHorizon(
                 laneBreaks,
                 remainingRawTarget,
-                remainingVein
+                remainingVein,
+                run.workspacePlaneBootstrapPlan != null
             ),
             tools,
             player == null ? -1 : player.getInventory().selectedSlot
@@ -12527,15 +12677,19 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         pendingIronToolReservePreparation = new IronToolReservePreparation(
             identity,
             commandBudget,
+            run.commandId,
+            true,
             assessment.requiredDurability(),
             assessment.spendableDurability(),
             assessment.reservedIronPickaxeCount(),
             assessment.reservedIronPickaxeDurabilityFloor(),
             craftInventory == null ? 0 : craftInventory.cobblestone.cobblestoneCount(),
             craftInventory == null ? 0 : craftInventory.sticks.stickCount(),
-            player == null ? 0 : InventoryCounter.countPlayerPlanks(player).plankCount()
+            player == null ? 0 : InventoryCounter.countPlayerPlanks(player).plankCount(),
+            "",
+            ""
         );
-        saveIronExposureLaneContinuation(run);
+        saveIronExposureLaneContinuation(run, true);
         return completeMineNearbyOre(
             effective,
             run,
@@ -12543,6 +12697,94 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             nowMs,
             OreKind.IRON,
             "tool_reserve_required"
+        );
+    }
+
+    /**
+     * Bridges the brain's proactive recovery-preparation sequence to the later workspace
+     * transaction.  A normal plane-exhaustion failure can be followed by craft_planks and
+     * craft_sticks before craft_stone_pickaxe; retain the exact client-owned frontier identity
+     * across those commands instead of waiting for an in-command reserve rejection that will
+     * never occur.
+     */
+    private void preserveProactiveIronRecoveryRestockPreparation(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        MineNearbyIronRun run,
+        InventoryCounter.InventoryItemSnapshot inventory,
+        long nowMs,
+        String terminalReason
+    ) {
+        if (client == null || client.world == null || player == null || run == null) {
+            return;
+        }
+        int inventoryDelta = inventory == null
+            ? 0
+            : Math.max(0, inventory.itemCount() - run.baselineRawIron);
+        MissionIronToolReservePolicy.Request reserveRequest =
+            missionIronToolReserveRequestForNextLane(player, run, inventoryDelta);
+        MissionIronToolReservePolicy.Assessment assessment =
+            MissionIronToolReservePolicy.assess(reserveRequest);
+        IronExposureIdentityContinuation identity = captureIronExposureIdentityContinuation(
+            client,
+            player,
+            run
+        );
+        ProactiveIronRecoveryRestockBridgePolicy.Decision bridge =
+            ProactiveIronRecoveryRestockBridgePolicy.decide(
+                new ProactiveIronRecoveryRestockBridgePolicy.Request(
+                    run.commandId,
+                    run.objectiveReason,
+                    run.productiveBandRecovery,
+                    terminalReason,
+                    ironProspectAtlas.epochActive(),
+                    identity != null && identity.complete(),
+                    assessment.admitted(),
+                    pendingIronToolReservePreparation != null
+                )
+            );
+        if (!bridge.capture()) {
+            return;
+        }
+        CraftInventorySnapshot craftInventory = captureCraftInventory(player);
+        IronCommandBudgetContinuation commandBudget = new IronCommandBudgetContinuation(
+            missionIronCommandProspectBlocks(run),
+            missionIronCommandElapsedMs(run, nowMs)
+        );
+        ironToolReserveIdentityContinuation = identity;
+        ironToolReserveResumeContinuation = null;
+        pendingIronToolReservePreparation = new IronToolReservePreparation(
+            identity,
+            new IronCommandBudgetContinuation(0, 0L),
+            run.commandId,
+            false,
+            assessment.requiredDurability(),
+            assessment.spendableDurability(),
+            assessment.reservedIronPickaxeCount(),
+            assessment.reservedIronPickaxeDurabilityFloor(),
+            craftInventory.cobblestone.cobblestoneCount(),
+            craftInventory.sticks.stickCount(),
+            InventoryCounter.countPlayerPlanks(player).plankCount(),
+            "",
+            ""
+        );
+        LOGGER.info(
+            "mine_nearby_iron.tool_reserve.preparing instanceId={} commandId={} epoch={} planeId={} heading={} cumulativeBlocks={} frontier={} requestedDurability={} spendableDurability={} reservedCount={} floor={} commandBlocks={} commandActiveMs={} elapsedMs={} reason={} identityPreserved=true budgetReset=false",
+            instanceId,
+            run.commandId,
+            identity.epoch(),
+            identity.planeId(),
+            identity.headingName(),
+            identity.cumulativeBlocks(),
+            identity.frontier(),
+            assessment.requiredDurability(),
+            assessment.spendableDurability(),
+            assessment.reservedIronPickaxeCount(),
+            assessment.reservedIronPickaxeDurabilityFloor(),
+            commandBudget.prospectBlocks(),
+            commandBudget.activeMs(),
+            Math.max(0L, nowMs - run.startedAtMs),
+            bridge.reason()
         );
     }
 
@@ -12649,7 +12891,498 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             && isMissionCommandId(run.commandId);
     }
 
+    private ControlDecision preflightMineNearbyIronContext(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        BrainLink.Intent effective,
+        MineNearbyIronRun run,
+        InventoryCounter.InventoryItemSnapshot inventory,
+        long nowMs
+    ) {
+        if (client == null || client.world == null || player == null || run == null) {
+            return null;
+        }
+        VoxelCell feet = voxelFeet(player);
+        long worldToken = System.identityHashCode(client.world);
+        String dimensionId = client.world.getRegistryKey().getValue().toString();
+        IronProspectAtlas.ContextCompatibility compatibility =
+            ironProspectAtlas.recoveryContextCompatibility(
+                worldToken,
+                dimensionId,
+                feet.x(),
+                feet.y(),
+                feet.z()
+            );
+        boolean exactProductiveBandRecovery = MissionIronProductiveBandRecoveryPolicy.applies(
+            effective == null ? "" : effective.action(),
+            effective == null ? "" : effective.reason(),
+            run.commandId
+        );
+        if (exactProductiveBandRecovery
+            && (compatibility == IronProspectAtlas.ContextCompatibility.UNINITIALIZED
+                || (compatibility == IronProspectAtlas.ContextCompatibility.COMPATIBLE
+                    && !ironProspectAtlas.epochActive()))) {
+            // Recovery inherits an existing epoch or fails in admission below. It may never
+            // manufacture a fresh 384/900 budget from an uninitialized/inactive atlas.
+            return null;
+        }
+        if (!isMissionCommandId(run.commandId)) {
+            boolean reset = ironProspectAtlas.observeContext(
+                worldToken,
+                dimensionId,
+                feet.x(),
+                feet.y(),
+                feet.z()
+            );
+            ironProspectAtlas.beginEpoch();
+            if (reset) {
+                clearProductiveBandRecoverySequence();
+                clearMissionIronRunLifecycleState(run);
+                ironExposureLoggedEpoch = -1;
+                ironExposureLoggedPlaneId = "";
+                ironExposureLaneContinuation = null;
+            }
+            return null;
+        }
+
+        if (compatibility == IronProspectAtlas.ContextCompatibility.UNINITIALIZED
+            || compatibility == IronProspectAtlas.ContextCompatibility.COMPATIBLE) {
+            ironProspectAtlas.observeContext(
+                worldToken,
+                dimensionId,
+                feet.x(),
+                feet.y(),
+                feet.z()
+            );
+            ironProspectAtlas.beginEpoch();
+            return null;
+        }
+
+        int oldEpoch = ironProspectAtlas.epoch();
+        int workedProspectBlocks = Math.max(0, run.prospectBlocksBroken);
+        long workedActiveMs = Math.max(0L, nowMs - run.startedAtMs);
+        boolean epochActiveBefore = ironProspectAtlas.epochActive();
+        boolean newlyAccounted = epochActiveBefore
+            && !run.atlasAccounted
+            && (workedProspectBlocks > 0 || workedActiveMs > 0L);
+        if (newlyAccounted) {
+            accountIronSearchCommand(run, nowMs);
+        }
+        // Prevent the ordinary failure helper from opening or charging a new epoch when the old
+        // context had no active epoch. All old-context accounting is complete at this point.
+        run.atlasAccounted = true;
+        LOGGER.warn(
+            "mine_nearby_iron.atlas.context_invalidated instanceId={} commandId={} oldReason={} compatibility={} oldEpoch={} commandBlocks={} commandActiveMs={} cumulativeBlocks={} cumulativeActiveMs={} remainingBlocks={} remainingActiveMs={} epochActiveBefore={} newlyAccounted={} transitionAtMs={} budgetReset=false objectiveCompleted=false reason=context_changed",
+            instanceId,
+            run.commandId,
+            run.objectiveReason,
+            compatibility.name(),
+            oldEpoch,
+            workedProspectBlocks,
+            workedActiveMs,
+            ironProspectAtlas.epochBlocks(),
+            ironProspectAtlas.epochActiveMs(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            epochActiveBefore,
+            newlyAccounted,
+            nowMs
+        );
+        ControlDecision failure = failMineNearbyIron(
+            effective,
+            run,
+            inventory,
+            nowMs,
+            "mine_nearby_iron_context_" + compatibility.name().toLowerCase(java.util.Locale.ROOT)
+        );
+        clearMissionIronExposureState();
+        return failure;
+    }
+
+    private ControlDecision admitMissionIronProductiveBandRecovery(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        BrainLink.Intent effective,
+        MineNearbyIronRun run,
+        InventoryCounter.InventoryItemSnapshot inventory,
+        long nowMs
+    ) {
+        if (run == null || effective == null
+            || !MissionIronProductiveBandRecoveryPolicy.applies(
+                effective.action(), effective.reason(), effective.commandId())) {
+            return null;
+        }
+        MissionIronProductiveBandRecoveryPolicy.Request liveRequest =
+            captureMissionIronProductiveBandRecoveryRequest(client, player, effective);
+        VoxelCell feet = liveRequest.feet();
+        if (run.productiveBandRecoveryDecision != null) {
+            String revalidationFailure =
+                MissionIronProductiveBandRecoveryPolicy.revalidationFailure(
+                    run.productiveBandRecoveryDecision,
+                    liveRequest
+                );
+            if (revalidationFailure.isEmpty()) {
+                revalidationFailure = productiveBandRecoveryContextFailure(client, feet);
+            }
+            if (!revalidationFailure.isEmpty()) {
+                return rejectMissionIronProductiveBandRecoveryBeforeAtlas(
+                    effective,
+                    run,
+                    inventory,
+                    nowMs,
+                    revalidationFailure
+                );
+            }
+            return null;
+        }
+        VoxelCell restockFrontier = ironToolReserveResumeContinuation == null
+            ? null : ironToolReserveResumeContinuation.identity().frontier();
+        MissionIronProductiveBandRecoveryPolicy.Decision decision =
+            MissionIronProductiveBandRecoveryPolicy.assess(liveRequest, restockFrontier);
+        if (!decision.admitted()) {
+            run.productiveBandRecoveryDecision = decision;
+            return rejectMissionIronProductiveBandRecoveryBeforeAtlas(
+                effective,
+                run,
+                inventory,
+                nowMs,
+                decision.reason()
+            );
+        }
+        String contextRejection = productiveBandRecoveryContextFailure(client, feet);
+        if (!contextRejection.isEmpty()) {
+            run.productiveBandRecoveryDecision = new MissionIronProductiveBandRecoveryPolicy.Decision(
+                MissionIronProductiveBandRecoveryPolicy.Status.REJECTED,
+                contextRejection,
+                decision.commandId(),
+                decision.feet(),
+                null,
+                decision.targetX(),
+                decision.targetZ(),
+                decision.epoch(),
+                decision.remainingBlocks(),
+                decision.remainingActiveMs()
+            );
+            return rejectMissionIronProductiveBandRecoveryBeforeAtlas(
+                effective,
+                run,
+                inventory,
+                nowMs,
+                contextRejection
+            );
+        }
+        run.productiveBandRecoveryDecision = decision;
+        run.productiveBandRecovery = true;
+        run.prospectDirection = decision.heading();
+        // Recovery owns the same productive plane as its frozen frontier.  Publish that identity
+        // before any workspace-restock resume or lane admission so live evidence can prove that
+        // the command was not rebased at the workspace.
+        freezeIronExposurePlaneIdentity(run, decision.feet(), decision.heading());
+        run.productiveBandRecoveryStartedLogged = true;
+        long recoveryElapsedMs = beginProductiveBandRecoverySequence(decision.epoch(), nowMs);
+        LOGGER.info(
+            "mine_nearby_iron.productive_band_recovery.started instanceId={} commandId={} epoch={} planeId={} feetY={} actualFeetY={} heading={} targetX={} targetZ={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason={} budgetReset=false epochChanged=false",
+            instanceId,
+            run.commandId,
+            decision.epoch(),
+            run.exposurePlaneId,
+            decision.feet().y(),
+            feet.y(),
+            decision.heading().name(),
+            decision.targetX(),
+            decision.targetZ(),
+            decision.remainingBlocks(),
+            decision.remainingActiveMs(),
+            recoveryElapsedMs,
+            decision.reason()
+        );
+        return null;
+    }
+
+    private MissionIronProductiveBandRecoveryPolicy.Request captureMissionIronProductiveBandRecoveryRequest(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        BrainLink.Intent effective
+    ) {
+        VoxelCell feet = player == null ? null : voxelFeet(player);
+        BlockPos feetPos = feet == null ? null : blockPos(feet);
+        boolean dry = player != null
+            && !player.isTouchingWater()
+            && client != null
+            && client.world != null
+            && feetPos != null
+            && client.world.getBlockState(feetPos).getFluidState().isEmpty()
+            && client.world.getBlockState(feetPos.up()).getFluidState().isEmpty();
+        boolean bodyClear = client != null && feetPos != null
+            && ironExposureBodyCellClear(client, feetPos)
+            && ironExposureBodyCellClear(client, feetPos.up());
+        boolean supportStable = client != null && feetPos != null
+            && isStableDescentSupport(client, feetPos.down());
+        boolean stanceSafe = client != null && feet != null
+            && isSafeIronExposureCurrentStance(client, feet);
+        return new MissionIronProductiveBandRecoveryPolicy.Request(
+            effective.action(),
+            effective.reason(),
+            effective.commandId(),
+            feet,
+            effective.targetX(),
+            effective.targetY(),
+            effective.targetZ(),
+            player != null && player.isOnGround(),
+            dry,
+            bodyClear,
+            supportStable,
+            stanceSafe,
+            ironProspectAtlas.epoch(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs()
+        );
+    }
+
+    private String productiveBandRecoveryContextFailure(
+        MinecraftClient client,
+        VoxelCell feet
+    ) {
+        if (client == null || client.world == null || feet == null) {
+            return "context_unavailable";
+        }
+        IronProspectAtlas.ContextCompatibility compatibility =
+            ironProspectAtlas.recoveryContextCompatibility(
+                System.identityHashCode(client.world),
+                client.world.getRegistryKey().getValue().toString(),
+                feet.x(),
+                feet.y(),
+                feet.z()
+            );
+        return switch (compatibility) {
+            case COMPATIBLE -> ironProspectAtlas.epochActive() ? "" : "epoch_inactive";
+            case UNINITIALIZED -> "context_uninitialized";
+            case CONTEXT_CHANGED -> "context_changed";
+            case POSITION_DISCONTINUITY -> "position_discontinuity";
+        };
+    }
+
+    private long beginProductiveBandRecoverySequence(int epoch, long nowMs) {
+        if (epoch <= 0 || productiveBandRecoverySequenceEpoch != epoch
+            || productiveBandRecoverySequenceStartedAtMs <= 0L) {
+            productiveBandRecoverySequenceEpoch = epoch;
+            productiveBandRecoverySequenceStartedAtMs = nowMs;
+        }
+        return Math.max(0L, nowMs - productiveBandRecoverySequenceStartedAtMs);
+    }
+
+    private long productiveBandRecoveryElapsedMs(MineNearbyIronRun run, long nowMs) {
+        int epoch = run == null || run.productiveBandRecoveryDecision == null
+            ? ironProspectAtlas.epoch()
+            : run.productiveBandRecoveryDecision.epoch();
+        if (epoch <= 0 || productiveBandRecoverySequenceEpoch != epoch
+            || productiveBandRecoverySequenceStartedAtMs <= 0L) {
+            return Math.max(0L, run == null ? 0L : nowMs - run.startedAtMs);
+        }
+        return Math.max(0L, nowMs - productiveBandRecoverySequenceStartedAtMs);
+    }
+
+    private void clearProductiveBandRecoverySequence() {
+        productiveBandRecoverySequenceEpoch = -1;
+        productiveBandRecoverySequenceStartedAtMs = 0L;
+    }
+
+    private static int currentPlayerFeetY() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client == null || client.player == null
+            ? Integer.MIN_VALUE
+            : voxelFeet(client.player).y();
+    }
+
+    private ControlDecision rejectMissionIronProductiveBandRecoveryBeforeAtlas(
+        BrainLink.Intent effective,
+        MineNearbyIronRun run,
+        InventoryCounter.InventoryItemSnapshot inventory,
+        long nowMs,
+        String reason
+    ) {
+        String classified = reason == null || reason.isBlank() ? "admission_rejected" : reason;
+        MissionIronProductiveBandRecoveryPolicy.Decision recovery =
+            run.productiveBandRecoveryDecision;
+        int workedProspectBlocks = Math.max(0, run.prospectBlocksBroken);
+        long workedActiveMs = Math.max(0L, nowMs - run.startedAtMs);
+        MissionIronRecoveryRejectionAccountingPolicy.Decision rejectionAccounting =
+            MissionIronRecoveryRejectionAccountingPolicy.assess(
+                new MissionIronRecoveryRejectionAccountingPolicy.Request(
+                    recovery != null && recovery.admitted(),
+                    run.productiveBandRecovery && run.productiveBandRecoveryStartedLogged,
+                    ironProspectAtlas.epochActive(),
+                    recovery == null ? -1 : recovery.epoch(),
+                    ironProspectAtlas.epoch(),
+                    run.atlasAccounted,
+                    workedProspectBlocks,
+                    workedActiveMs
+                )
+            );
+        boolean epochAccountingEligible = recovery != null
+            && recovery.admitted()
+            && run.productiveBandRecovery
+            && run.productiveBandRecoveryStartedLogged
+            && ironProspectAtlas.epochActive()
+            && recovery.epoch() == ironProspectAtlas.epoch();
+        boolean newlyAccounted = rejectionAccounting.account();
+        String accountingSkipReason = rejectionAccounting.reason();
+        boolean epochChanged = recovery != null && recovery.epoch() != ironProspectAtlas.epoch();
+        if (newlyAccounted) {
+            // A first-tick admission rejection was never active and remains a zero-work rejection.
+            // A later live revalidation can reject after movement or lane work; that physical
+            // slice's time and blocks must consume the shared epoch before the run is discarded.
+            accountIronSearchCommand(run, nowMs);
+        }
+        run.productiveBandRecoveryTerminalLogged = true;
+        LOGGER.warn(
+            "mine_nearby_iron.productive_band_recovery.rejected instanceId={} commandId={} epoch={} feetY={} actualFeetY={} heading={} targetX={} targetZ={} commandBlocks={} commandActiveMs={} cumulativeBlocks={} cumulativeActiveMs={} remainingBlocks={} remainingActiveMs={} epochAccountingEligible={} newlyAccounted={} accountingSkipReason={} elapsedMs={} reason={} budgetReset=false epochChanged={} atlasMutation={}",
+            instanceId,
+            run.commandId,
+            recovery == null ? ironProspectAtlas.epoch() : recovery.epoch(),
+            recovery == null || recovery.feet() == null ? -1 : recovery.feet().y(),
+            currentPlayerFeetY(),
+            recovery == null || recovery.heading() == null ? "none" : recovery.heading().name(),
+            recovery == null ? effective.targetX() : recovery.targetX(),
+            recovery == null ? effective.targetZ() : recovery.targetZ(),
+            workedProspectBlocks,
+            workedActiveMs,
+            ironProspectAtlas.epochBlocks(),
+            ironProspectAtlas.epochActiveMs(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            epochAccountingEligible,
+            newlyAccounted,
+            accountingSkipReason,
+            productiveBandRecoveryElapsedMs(run, nowMs),
+            classified,
+            epochChanged,
+            newlyAccounted
+        );
+        String completionReason = "mine_nearby_iron_failed:productive_band_recovery_" + classified;
+        finishedMineNearbyIronCommandReasons.put(run.commandId, completionReason);
+        LOGGER.warn(
+            "mine_nearby_iron.failed instanceId={} commandId={} reason={} inventoryBefore={} inventoryAfter={} prospectBlocksBroken={} target=none elapsedMs={} atlasMutation={} budgetReset=false",
+            instanceId,
+            run.commandId,
+            completionReason,
+            run.baselineRawIron,
+            inventory == null ? run.baselineRawIron : inventory.itemCount(),
+            workedProspectBlocks,
+            Math.max(0L, nowMs - run.startedAtMs),
+            newlyAccounted
+        );
+        ironExposureLaneContinuation = null;
+        ironToolReserveResumeContinuation = null;
+        clearMiningWorkspaceTravel(run);
+        clearMissionIronRunLifecycleState(run);
+        clearProductiveBandRecoverySequence();
+        activeMineNearbyIron = null;
+        brainLink.completeCurrentCommand(run.commandId, completionReason, nowMs);
+        return new ControlDecision(stopFrom(effective, completionReason), InputState.stop());
+    }
+
+    private void logMissionIronProductiveBandRecoveryRejected(
+        MineNearbyIronRun run,
+        String reason,
+        long nowMs
+    ) {
+        if (run == null || !run.productiveBandRecovery || run.productiveBandRecoveryTerminalLogged) {
+            return;
+        }
+        MissionIronProductiveBandRecoveryPolicy.Decision recovery =
+            run.productiveBandRecoveryDecision;
+        int workedProspectBlocks = Math.max(0, run.prospectBlocksBroken);
+        long workedActiveMs = Math.max(0L, nowMs - run.startedAtMs);
+        MissionIronRecoveryRejectionAccountingPolicy.Decision rejectionAccounting =
+            MissionIronRecoveryRejectionAccountingPolicy.assess(
+                new MissionIronRecoveryRejectionAccountingPolicy.Request(
+                    recovery != null && recovery.admitted(),
+                    run.productiveBandRecoveryStartedLogged,
+                    ironProspectAtlas.epochActive(),
+                    recovery == null ? -1 : recovery.epoch(),
+                    ironProspectAtlas.epoch(),
+                    run.atlasAccounted,
+                    workedProspectBlocks,
+                    workedActiveMs
+                )
+            );
+        boolean epochAccountingEligible = recovery != null
+            && recovery.admitted()
+            && run.productiveBandRecoveryStartedLogged
+            && ironProspectAtlas.epochActive()
+            && recovery.epoch() == ironProspectAtlas.epoch();
+        boolean newlyAccounted = rejectionAccounting.account();
+        if (newlyAccounted) {
+            accountIronSearchCommand(run, nowMs);
+        }
+        boolean epochChanged = recovery != null && recovery.epoch() != ironProspectAtlas.epoch();
+        run.productiveBandRecoveryTerminalLogged = true;
+        LOGGER.warn(
+            "mine_nearby_iron.productive_band_recovery.rejected instanceId={} commandId={} epoch={} feetY={} actualFeetY={} heading={} targetX={} targetZ={} commandBlocks={} commandActiveMs={} cumulativeBlocks={} cumulativeActiveMs={} remainingBlocks={} remainingActiveMs={} epochAccountingEligible={} newlyAccounted={} accountingSkipReason={} elapsedMs={} reason={} budgetReset=false epochChanged={} atlasMutation={}",
+            instanceId,
+            run.commandId,
+            recovery == null ? ironProspectAtlas.epoch() : recovery.epoch(),
+            recovery == null || recovery.feet() == null ? -1 : recovery.feet().y(),
+            currentPlayerFeetY(),
+            recovery == null || recovery.heading() == null ? "none" : recovery.heading().name(),
+            recovery == null ? null : recovery.targetX(),
+            recovery == null ? null : recovery.targetZ(),
+            workedProspectBlocks,
+            workedActiveMs,
+            ironProspectAtlas.epochBlocks(),
+            ironProspectAtlas.epochActiveMs(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            epochAccountingEligible,
+            newlyAccounted,
+            rejectionAccounting.reason(),
+            productiveBandRecoveryElapsedMs(run, nowMs),
+            reason == null || reason.isBlank() ? "plane_exhausted" : reason,
+            epochChanged,
+            newlyAccounted
+        );
+    }
+
+    private void logMissionIronProductiveBandRecoveryCompleted(
+        MineNearbyIronRun run,
+        InventoryCounter.InventoryItemSnapshot inventory,
+        long nowMs,
+        String reason
+    ) {
+        if (run == null || !run.productiveBandRecovery || run.productiveBandRecoveryTerminalLogged
+            || "tool_reserve_required".equals(reason)) {
+            return;
+        }
+        run.productiveBandRecoveryTerminalLogged = true;
+        MissionIronProductiveBandRecoveryPolicy.Decision recovery =
+            run.productiveBandRecoveryDecision;
+        LOGGER.info(
+            "mine_nearby_iron.productive_band_recovery.completed instanceId={} commandId={} epoch={} feetY={} actualFeetY={} heading={} targetX={} targetZ={} inventoryDelta={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason={} budgetReset=false epochChanged=false",
+            instanceId,
+            run.commandId,
+            ironProspectAtlas.epoch(),
+            recovery == null || recovery.feet() == null ? -1 : recovery.feet().y(),
+            currentPlayerFeetY(),
+            recovery == null || recovery.heading() == null ? "none" : recovery.heading().name(),
+            recovery == null ? null : recovery.targetX(),
+            recovery == null ? null : recovery.targetZ(),
+            inventory == null ? 0 : Math.max(0, inventory.itemCount() - run.baselineRawIron),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            productiveBandRecoveryElapsedMs(run, nowMs),
+            reason
+        );
+    }
+
     private void clearMissionIronExposureState() {
+        clearMissionIronProductiveBandRecoveryState(activeMineNearbyIron);
+        MineNearbyIronRun activeRun = activeMineNearbyIron;
+        if (activeRun != null) {
+            clearMiningWorkspaceTravel(activeRun);
+        }
+        clearMissionIronRunLifecycleState(activeMineNearbyIron);
+        activeMineNearbyIron = null;
         ironProspectAtlas.resetMission();
         ironExposureLaneContinuation = null;
         ironExposureLoggedEpoch = -1;
@@ -12658,6 +13391,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         ironToolReserveRestockContext = null;
         ironToolReserveIdentityContinuation = null;
         ironToolReserveResumeContinuation = null;
+        miningWorkspaceRecoveryFrontierResumeState.clear();
+        lastVerifiedCraft3x3TableCommandId = "";
+        lastVerifiedCraft3x3TableTarget = null;
+        ironWorkspacePlaneBootstrapState.clear();
+        clearProductiveBandRecoverySequence();
     }
 
     private void observeMissionIronExposurePlaneAdmission(
@@ -12695,6 +13433,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             : run.prospectDirection;
         freezeIronExposurePlaneIdentity(run, feet, heading);
         ironProspectAtlas.recordGroundedLaneCell(feet);
+        observeIronWorkspacePlaneBootstrapWorkBaseline(client, player, run, feet);
         String planeId = run.exposurePlaneId;
         if (ironExposureLoggedEpoch == ironProspectAtlas.epoch()
             && planeId.equals(ironExposureLoggedPlaneId)) {
@@ -12723,7 +13462,37 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         );
     }
 
-    private void saveIronExposureLaneContinuation(MineNearbyIronRun run) {
+    private void observeIronWorkspacePlaneBootstrapWorkBaseline(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        MineNearbyIronRun run,
+        VoxelCell feet
+    ) {
+        if (client == null || client.world == null || player == null || run == null || feet == null
+            || !"mission:MINE_IRON".equals(run.objectiveReason)) {
+            return;
+        }
+        MiningWorkspaceStore.Workspace workspace = miningWorkspaceStore.workspace();
+        if (workspace == null
+            || !feet.equals(workspace.stance())
+            || !miningWorkspaceValid(client, workspace)
+            || !MiningWorkspaceDepthPolicy.workspaceStanceAllowed(workspace.stance(), 16.0D)
+            || !miningWorkspaceAtSite(player, workspace)) {
+            return;
+        }
+        IronWorkspacePlaneBootstrapState.Key key = new IronWorkspacePlaneBootstrapState.Key(
+            workspace.id(),
+            miningWorkspaceStore.sessionRevision(),
+            ironProspectAtlas.epoch()
+        );
+        ironWorkspacePlaneBootstrapState.observeWorkBaseline(
+            key,
+            ironProspectAtlas.laneCount(),
+            currentIronEpochProspectBlocks(run)
+        );
+    }
+
+    private void saveIronExposureLaneContinuation(MineNearbyIronRun run, boolean verifiedResumeRequired) {
         if (run == null
             || run.exposureLanePlan == null
             || run.exposureLaneRoute.isEmpty()
@@ -12740,7 +13509,24 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             run.exposureLaneInspectedBefore,
             Math.max(0, run.prospectBlocksBroken - run.exposureLaneProspectBlocksBefore),
             run.exposureConnectorReachedLogged,
-            run.exposureLanePlan.heading()
+            run.exposureLanePlan.heading(),
+            run.workspacePlaneBootstrapPlan,
+            run.workspacePlaneBootstrapPlan == null
+                ? 0
+                : Math.max(
+                    0,
+                    run.prospectBlocksBroken - run.workspacePlaneBootstrapProspectBlocksBefore
+                ),
+            run.workspacePlaneBootstrapVerifiedConnectorBreaks,
+            run.workspacePlaneBootstrapEpochBlocksBefore,
+            run.workspacePlaneBootstrapBreadcrumbsBefore,
+            run.workspacePlaneBootstrapAtlasCellsBefore,
+            run.workspacePlaneBootstrapAtlasLanesBefore,
+            run.workspacePlaneBootstrapAtlasConnectorsBefore,
+            run.workspacePlaneBootstrapTrailRevisionBefore,
+            run.workspacePlaneBootstrapReachedLogged,
+            run.workspacePlaneBootstrapLastValidatedBreakRevision,
+            verifiedResumeRequired
         );
     }
 
@@ -12764,22 +13550,34 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return;
         }
         IronCommandBudgetContinuation budget = continuation.budget();
-        run.restoredCommandProspectBlocks = budget == null ? 0 : budget.prospectBlocks();
-        run.restoredCommandActiveMs = budget == null ? 0L : budget.activeMs();
+        run.restoredCommandProspectBlocks = continuation.restoreCommandBudget() && budget != null
+            ? budget.prospectBlocks()
+            : 0;
+        run.restoredCommandActiveMs = continuation.restoreCommandBudget() && budget != null
+            ? budget.activeMs()
+            : 0L;
         run.toolReserveBudgetRestored = true;
         run.exposurePlaneFeetY = identity.planeFeetY();
         run.exposurePlaneId = identity.planeId();
         run.exposurePlaneOrigin = identity.planeOrigin();
         run.exposurePlaneRegion = identity.planeRegion();
-        run.exposureLastLaneHeading = identity.heading();
-        run.prospectDirection = identity.heading();
+        StaircaseDescentPlanner.Direction2d resumeHeading =
+            IronRecoveryResumeHeadingPolicy.select(
+                run.productiveBandRecovery,
+                run.productiveBandRecoveryDecision == null
+                    ? null
+                    : run.productiveBandRecoveryDecision.heading(),
+                identity.heading()
+            );
+        run.exposureLastLaneHeading = resumeHeading;
+        run.prospectDirection = resumeHeading;
         LOGGER.info(
             "mine_nearby_iron.tool_reserve.ready instanceId={} commandId={} epoch={} planeId={} heading={} commandBlocksRestored={} commandActiveMsRestored={} cumulativeBlocks={} frontier={} identityPreserved=true budgetReset=false reason=restock_resume",
             instanceId,
             run.commandId,
             identity.epoch(),
             identity.planeId(),
-            identity.headingName(),
+            resumeHeading == null ? "none" : resumeHeading.name(),
             run.restoredCommandProspectBlocks,
             run.restoredCommandActiveMs,
             identity.cumulativeBlocks(),
@@ -12827,6 +13625,14 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             rejectIronExposurePlane(run, "stale_same_plane_continuation", nowMs);
             return;
         }
+        if (continuation.workspacePlaneBootstrapPlan() != null
+            && continuation.verifiedResumeRequired()
+            && !run.toolReserveBudgetRestored) {
+            // A workspace detour may be arbitrarily long compared with the four-second connector
+            // liveness window.  Keep the frozen continuation byte-for-byte until the restock
+            // coordinator has authoritatively restored its frontier and command budget.
+            return;
+        }
         VoxelCell feet = voxelFeet(player);
         VoxelCell source = continuation.route().get(continuation.routeIndex() - 1);
         VoxelCell active = continuation.route().get(continuation.routeIndex());
@@ -12842,6 +13648,36 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         run.exposureLaneProspectBlocksBefore = -continuation.prospectBlocksAlreadyBroken();
         run.exposureConnectorReachedLogged = continuation.connectorReached();
         run.prospectDirection = continuation.heading();
+        run.workspacePlaneBootstrapPlan = continuation.workspacePlaneBootstrapPlan();
+        if (run.workspacePlaneBootstrapPlan != null) {
+            run.workspacePlaneBootstrapProspectBlocksBefore =
+                -continuation.workspacePlaneBootstrapProspectBlocksAlreadyBroken();
+            run.workspacePlaneBootstrapVerifiedConnectorBreaks =
+                continuation.workspacePlaneBootstrapVerifiedConnectorBreaks();
+            run.workspacePlaneBootstrapEpochBlocksBefore =
+                continuation.workspacePlaneBootstrapEpochBlocksBefore();
+            run.workspacePlaneBootstrapBreadcrumbsBefore =
+                continuation.workspacePlaneBootstrapBreadcrumbsBefore();
+            run.workspacePlaneBootstrapAtlasCellsBefore =
+                continuation.workspacePlaneBootstrapAtlasCellsBefore();
+            run.workspacePlaneBootstrapAtlasLanesBefore =
+                continuation.workspacePlaneBootstrapAtlasLanesBefore();
+            run.workspacePlaneBootstrapAtlasConnectorsBefore =
+                continuation.workspacePlaneBootstrapAtlasConnectorsBefore();
+            run.workspacePlaneBootstrapTrailRevisionBefore =
+                continuation.workspacePlaneBootstrapTrailRevisionBefore();
+            run.workspacePlaneBootstrapLastValidatedBreakRevision =
+                run.verifiedIronExposureBreakRevision.value();
+            run.workspacePlaneBootstrapReachedLogged =
+                continuation.workspacePlaneBootstrapReachedLogged();
+            run.workspacePlaneBootstrapLastValidatedBreakRevision =
+                run.verifiedIronExposureBreakRevision.value();
+            run.workspacePlaneBootstrapTraversalLivenessPaused = false;
+            // Reset only the physical-progress baseline.  Route, cursor, counters, and the
+            // reached latch above remain frozen across the verified workspace round trip.
+            run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+            run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+        }
         freezeIronExposurePlaneIdentity(
             run,
             continuation.plan().origin(),
@@ -12897,21 +13733,37 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         freezeIronExposurePlaneIdentity(run, feet, run.prospectDirection);
         if (run.exposureLanePlan == null) {
-            IronExposureLanePlanner.Result result = IronExposureLanePlanner.plan(
-                IronExposureLanePlanner.Request.fromAtlas(
+            IronExposureLanePlanner.Request laneRequest = IronExposureLanePlanner.Request.fromAtlas(
                     feet,
                     run.prospectDirection,
                     ironExposureLanePerception(client, feet),
                     ironProspectAtlas,
                     false,
                     false
-                )
-            );
+                );
+            IronExposureLanePlanner.Result result = run.productiveBandRecovery
+                ? IronExposureLanePlanner.planProductiveBandRecovery(laneRequest)
+                : IronExposureLanePlanner.plan(laneRequest);
             if (!result.selected()) {
+                if (!run.productiveBandRecovery
+                    && "plane_exhausted".equals(result.reason())
+                    && tryInstallIronWorkspacePlaneBootstrap(
+                        client,
+                        player,
+                        effective,
+                        run,
+                        feet,
+                        nowMs
+                    )) {
+                    return new ControlDecision(
+                        stopFrom(effective, "mine_nearby_iron_workspace_plane_bootstrap_selected"),
+                        InputState.stop()
+                    );
+                }
                 rejectIronExposurePlane(run, result.reason(), nowMs);
                 return null;
             }
-            if (!installIronExposureLane(run, result.plan(), nowMs)) {
+            if (!installIronExposureLane(client, run, result.plan(), nowMs)) {
                 return null;
             }
         }
@@ -12922,10 +13774,55 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             rejectIronExposurePlane(run, "invalid_frozen_lane", nowMs);
             return null;
         }
+        if (run.workspacePlaneBootstrapPlan != null
+            && run.verifiedIronExposureBreakRevision.changedSince(
+                run.workspacePlaneBootstrapLastValidatedBreakRevision)) {
+            if (!remainingIronWorkspacePlaneBootstrapRouteValid(
+                client,
+                route,
+                run.exposureLaneRouteIndex,
+                feet
+            )) {
+                logActiveIronWorkspacePlaneBootstrapRejected(
+                    client,
+                    run,
+                    feet,
+                    "route_invalidated_after_break",
+                    nowMs
+                );
+                rejectIronExposurePlane(run, "bootstrap_route_invalidated", nowMs);
+                return null;
+            }
+            run.workspacePlaneBootstrapLastValidatedBreakRevision =
+                run.verifiedIronExposureBreakRevision.value();
+            resumeIronWorkspacePlaneBootstrapTraversalLiveness(run, nowMs);
+            if (!run.workspacePlaneBootstrapTraversalLivenessPaused) {
+                run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+                run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+            }
+        }
 
-        int resynchronized = forwardIronExposureRouteIndex(route, run.exposureLaneRouteIndex, feet, 8);
+        int resynchronizationWindow = 8;
+        if (run.workspacePlaneBootstrapPlan != null
+            && !run.workspacePlaneBootstrapReachedLogged) {
+            resynchronizationWindow = Math.max(
+                0,
+                run.workspacePlaneBootstrapPlan.connector().size()
+                    - run.exposureLaneRouteIndex
+            );
+        }
+        int resynchronized = forwardIronExposureRouteIndex(
+            route,
+            run.exposureLaneRouteIndex,
+            feet,
+            Math.min(8, resynchronizationWindow)
+        );
         if (resynchronized > run.exposureLaneRouteIndex) {
             run.exposureLaneRouteIndex = resynchronized;
+            if (run.workspacePlaneBootstrapPlan != null) {
+                run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+                run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+            }
         }
         VoxelCell expectedSource = route.get(Math.max(0, run.exposureLaneRouteIndex - 1));
         if (!feet.equals(expectedSource)
@@ -12935,17 +13832,84 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return null;
         }
 
+        if (run.workspacePlaneBootstrapPlan != null
+            && !run.workspacePlaneBootstrapReachedLogged) {
+            IronWorkspacePlaneBootstrapPlanner.Perception bootstrapPerception =
+                ironWorkspacePlaneBootstrapPerception(
+                    client,
+                    run.workspacePlaneBootstrapPlan.origin()
+                );
+            int remainingConnectorBreaks =
+                IronWorkspacePlaneBootstrapPlanner.projectedConnectorBreaks(
+                    bootstrapPerception,
+                    run.workspacePlaneBootstrapPlan.connector(),
+                    Math.max(0, run.exposureLaneRouteIndex - 1)
+                );
+            if (run.workspacePlaneBootstrapVerifiedConnectorBreaks
+                    + remainingConnectorBreaks
+                > IronWorkspacePlaneBootstrapPlanner.MAX_CONNECTOR_BREAKS) {
+                logActiveIronWorkspacePlaneBootstrapRejected(
+                    client,
+                    run,
+                    feet,
+                    "connector_break_budget_exhausted",
+                    nowMs
+                );
+                rejectIronExposurePlane(run, "bootstrap_connector_break_budget_exhausted", nowMs);
+                return null;
+            }
+        }
+
         if (run.exposureLaneRouteIndex >= route.size()) {
             return completeIronExposureLane(effective, run, nowMs);
         }
 
         VoxelCell activeCell = route.get(run.exposureLaneRouteIndex);
+        if (run.workspacePlaneBootstrapPlan != null
+            && !run.workspacePlaneBootstrapTraversalLivenessPaused
+            && !feet.equals(activeCell)) {
+            double distance = Math.hypot(
+                activeCell.x() + 0.5D - player.getX(),
+                activeCell.z() + 0.5D - player.getZ()
+            );
+            if (distance + 0.05D <= run.workspacePlaneBootstrapBestDistance) {
+                run.workspacePlaneBootstrapBestDistance = distance;
+                run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+            } else if (nowMs - run.workspacePlaneBootstrapLastProgressAtMs >= 4_000L) {
+                logActiveIronWorkspacePlaneBootstrapRejected(
+                    client,
+                    run,
+                    feet,
+                    "waypoint_stall",
+                    nowMs
+                );
+                rejectIronExposurePlane(run, "bootstrap_waypoint_stall", nowMs);
+                return null;
+            }
+        }
         if (feet.equals(activeCell)) {
             ironProspectAtlas.recordGroundedLaneCell(activeCell);
             run.branchCellsAdvanced++;
             int reachedIndex = run.exposureLaneRouteIndex;
             run.exposureLaneRouteIndex++;
-            if (!run.exposureConnectorReachedLogged
+            if (run.workspacePlaneBootstrapPlan != null) {
+                run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+                run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+            }
+            int bootstrapLaneOriginIndex = ironWorkspaceBootstrapLaneOriginRouteIndex(
+                run.workspacePlaneBootstrapPlan
+            );
+            if (bootstrapLaneOriginIndex >= 0 && reachedIndex <= bootstrapLaneOriginIndex) {
+                if (reachedIndex < bootstrapLaneOriginIndex) {
+                    logIronWorkspacePlaneBootstrapProgress(run, activeCell, reachedIndex, nowMs);
+                } else if (!run.workspacePlaneBootstrapReachedLogged) {
+                    run.workspacePlaneBootstrapReachedLogged = true;
+                    logIronWorkspacePlaneBootstrapReached(client, run, activeCell, nowMs);
+                    logIronWorkspaceBootstrapExposureLaneSelected(run, plan, nowMs);
+                }
+            }
+            if (run.workspacePlaneBootstrapPlan == null
+                && !run.exposureConnectorReachedLogged
                 && !plan.connector().isEmpty()
                 && reachedIndex >= plan.connector().size()) {
                 run.exposureConnectorReachedLogged = true;
@@ -12971,7 +13935,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return new ControlDecision(stopFrom(effective, "mine_nearby_iron_exposure_lane_cell_reached"), InputState.stop());
         }
 
-        if (!isSafeIronExposureProspectiveStance(client, activeCell)) {
+        if (!isSafeIronExposureProspectiveStance(client, activeCell)
+            || (run.productiveBandRecovery
+                && !isSafeMissionIronRecoveryRouteCell(client, activeCell, plan.origin()))) {
             rejectIronExposurePlane(run, "lane_geometry_invalidated", nowMs);
             return null;
         }
@@ -13004,11 +13970,622 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         return moveToIronExposureCell(player, effective, run, activeCell, plan.heading());
     }
 
-    private boolean installIronExposureLane(
+    static int ironWorkspaceBootstrapLaneOriginRouteIndex(
+        IronWorkspacePlaneBootstrapPlanner.Plan plan
+    ) {
+        // completeRoute is [origin] + connector + lane.  The connector excludes origin and ends
+        // at laneOrigin, so its size is the lane-origin route index.  connectorCellCount includes
+        // origin for external diagnostics and would publish arrival one lane cell too late here.
+        return plan == null ? -1 : plan.connector().size();
+    }
+
+    private boolean tryInstallIronWorkspacePlaneBootstrap(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        BrainLink.Intent effective,
+        MineNearbyIronRun run,
+        VoxelCell feet,
+        long nowMs
+    ) {
+        if (client == null || client.world == null || player == null || effective == null
+            || run == null || feet == null
+            || !"mine_nearby_iron".equals(effective.action())
+            || !"mission:MINE_IRON".equals(effective.reason())
+            || !isMissionCommandId(run.commandId)) {
+            return false;
+        }
+        MiningWorkspaceStore.Workspace workspace = miningWorkspaceStore.workspace();
+        boolean exactWorkspaceStance = workspace != null
+            && feet.equals(workspace.stance())
+            && miningWorkspaceValid(client, workspace)
+            && MiningWorkspaceDepthPolicy.workspaceStanceAllowed(workspace.stance(), 16.0D)
+            && miningWorkspaceAtSite(player, workspace);
+        if (!exactWorkspaceStance) {
+            return false;
+        }
+        IronWorkspacePlaneBootstrapState.Key key = new IronWorkspacePlaneBootstrapState.Key(
+            workspace.id(),
+            miningWorkspaceStore.sessionRevision(),
+            ironProspectAtlas.epoch()
+        );
+        boolean bootstrapWorkOccurred = run.prospectBlocksBroken > 0
+            || run.branchCellsAdvanced > 0
+            || ironWorkspacePlaneBootstrapState.workOccurredSinceBaseline(
+                key,
+                ironProspectAtlas.laneCount(),
+                currentIronEpochProspectBlocks(run)
+            );
+        if (!ironWorkspacePlaneBootstrapState.beginComputation(key)) {
+            if (ironWorkspacePlaneBootstrapState.recordDuplicateSuppression(key)) {
+                logIronWorkspacePlaneBootstrapRejected(
+                    client,
+                    run,
+                    workspace,
+                    feet,
+                    "duplicate_suppressed",
+                    0,
+                    ironProspectAtlas.rememberedCells(),
+                    ironProspectAtlas.laneCount(),
+                    ironProspectAtlas.connectorCount(),
+                    miningWorkspaceStore.breadcrumbCount(),
+                    miningWorkspaceStore.trailRevision(),
+                    nowMs
+                );
+            }
+            return false;
+        }
+        int cellsBefore = ironProspectAtlas.rememberedCells();
+        int lanesBefore = ironProspectAtlas.laneCount();
+        int connectorsBefore = ironProspectAtlas.connectorCount();
+        int breadcrumbsBefore = miningWorkspaceStore.breadcrumbCount();
+        long trailRevisionBefore = miningWorkspaceStore.trailRevision();
+        IronWorkspacePlaneBootstrapPlanner.Result bootstrap =
+            IronWorkspacePlaneBootstrapPlanner.plan(
+                IronWorkspacePlaneBootstrapPlanner.Request.fromAtlas(
+                    feet,
+                    run.prospectDirection,
+                    ironWorkspacePlaneBootstrapPerception(client, feet),
+                    ironProspectAtlas,
+                    true,
+                    true,
+                    false,
+                    false,
+                    true,
+                    bootstrapWorkOccurred
+                )
+            );
+        if (!bootstrap.selected()) {
+            logIronWorkspacePlaneBootstrapRejected(
+                client,
+                run,
+                workspace,
+                feet,
+                bootstrap.reason(),
+                bootstrap.expandedCells(),
+                cellsBefore,
+                lanesBefore,
+                connectorsBefore,
+                breadcrumbsBefore,
+                trailRevisionBefore,
+                nowMs
+            );
+            return false;
+        }
+        if (!ironWorkspacePlaneBootstrapState.beginPhysicalAttempt(key)) {
+            return false;
+        }
+        return installIronWorkspacePlaneBootstrap(
+            client,
+            run,
+            workspace,
+            bootstrap.plan(),
+            cellsBefore,
+            lanesBefore,
+            connectorsBefore,
+            breadcrumbsBefore,
+            trailRevisionBefore,
+            nowMs
+        );
+    }
+
+    private IronWorkspacePlaneBootstrapPlanner.Perception ironWorkspacePlaneBootstrapPerception(
+        MinecraftClient client,
+        VoxelCell allowedOrigin
+    ) {
+        IronExposureLanePlanner.Perception delegate = ironExposureLanePerception(
+            client,
+            allowedOrigin
+        );
+        return new IronWorkspacePlaneBootstrapPlanner.Perception() {
+            @Override
+            public boolean isClear(VoxelCell block) {
+                return delegate.isClear(block);
+            }
+
+            @Override
+            public boolean isProspectable(VoxelCell block) {
+                return delegate.isProspectable(block);
+            }
+
+            @Override
+            public boolean isStableSupport(VoxelCell feet) {
+                return delegate.isStableSupport(feet);
+            }
+
+            @Override
+            public boolean isLiquid(VoxelCell block) {
+                return delegate.isLiquid(block);
+            }
+
+            @Override
+            public boolean isHazard(VoxelCell block) {
+                return delegate.isHazard(block);
+            }
+
+            @Override
+            public boolean isAdjacentLava(VoxelCell feet) {
+                return delegate.isAdjacentLava(feet);
+            }
+
+            @Override
+            public boolean isExcluded(VoxelCell block) {
+                return delegate.isExcluded(block);
+            }
+
+            @Override
+            public boolean isLoaded(VoxelCell block) {
+                return block != null
+                    && client.world.isChunkLoaded(block.x() >> 4, block.z() >> 4);
+            }
+
+            @Override
+            public boolean isGravityBlock(VoxelCell block) {
+                return block != null
+                    && client.world.getBlockState(blockPos(block)).getBlock() instanceof FallingBlock;
+            }
+        };
+    }
+
+    private boolean installIronWorkspacePlaneBootstrap(
+        MinecraftClient client,
+        MineNearbyIronRun run,
+        MiningWorkspaceStore.Workspace workspace,
+        IronWorkspacePlaneBootstrapPlanner.Plan bootstrap,
+        int cellsBefore,
+        int lanesBefore,
+        int connectorsBefore,
+        int breadcrumbsBefore,
+        long trailRevisionBefore,
+        long nowMs
+    ) {
+        if (bootstrap == null || run == null || workspace == null) {
+            return false;
+        }
+        IronExposureLanePlanner.Plan plan = bootstrap.exposureLanePlan();
+        IronProspectAtlas.PlanRegistrationResult registration = ironProspectAtlas.registerPlan(
+            plan.laneSignature(),
+            plan.connectorSignature(),
+            bootstrap.connectorKind(),
+            plan.connector(),
+            plan.lane()
+        );
+        logIronAtlasSaturation(run);
+        if (registration != IronProspectAtlas.PlanRegistrationResult.REGISTERED) {
+            logIronWorkspacePlaneBootstrapRejected(
+                client,
+                run,
+                workspace,
+                bootstrap.origin(),
+                "plan_registration_" + registration.name().toLowerCase(Locale.ROOT),
+                bootstrap.expandedCells(),
+                cellsBefore,
+                lanesBefore,
+                connectorsBefore,
+                breadcrumbsBefore,
+                trailRevisionBefore,
+                nowMs
+            );
+            return false;
+        }
+
+        run.exposureLanePlan = plan;
+        run.exposureLaneRoute = bootstrap.completeRoute();
+        run.exposureLaneRouteIndex = 1;
+        run.exposureLaneInspectedBefore = ironProspectAtlas.rememberedCells();
+        run.exposureLaneProspectBlocksBefore = run.prospectBlocksBroken;
+        run.exposureConnectorReachedLogged = false;
+        run.exposurePlaneExhausted = false;
+        run.exposurePlaneExhaustionReason = "";
+        run.workspacePlaneBootstrapPlan = bootstrap;
+        run.workspacePlaneBootstrapProspectBlocksBefore = run.prospectBlocksBroken;
+        run.workspacePlaneBootstrapVerifiedConnectorBreaks = 0;
+        run.workspacePlaneBootstrapEpochBlocksBefore = currentIronEpochProspectBlocks(run);
+        run.workspacePlaneBootstrapBreadcrumbsBefore = breadcrumbsBefore;
+        run.workspacePlaneBootstrapAtlasCellsBefore = cellsBefore;
+        run.workspacePlaneBootstrapAtlasLanesBefore = lanesBefore;
+        run.workspacePlaneBootstrapAtlasConnectorsBefore = connectorsBefore;
+        run.workspacePlaneBootstrapTrailRevisionBefore = trailRevisionBefore;
+        run.workspacePlaneBootstrapLastValidatedBreakRevision =
+            run.verifiedIronExposureBreakRevision.value();
+        run.workspacePlaneBootstrapLastProgressAtMs = nowMs;
+        run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+        run.workspacePlaneBootstrapTraversalLivenessPaused = false;
+        freezeIronExposurePlaneIdentity(run, plan.origin(), plan.heading());
+
+        String planeId = ironExposurePlaneId(plan);
+        if (ironExposureLoggedEpoch != ironProspectAtlas.epoch()
+            || !planeId.equals(ironExposureLoggedPlaneId)) {
+            ironExposureLoggedEpoch = ironProspectAtlas.epoch();
+            ironExposureLoggedPlaneId = planeId;
+            run.exposurePlaneSelectedLogged = true;
+            LOGGER.info(
+                "mine_nearby_iron.exposure_plane.selected instanceId={} commandId={} epoch={} planeId={} regionId={} feetY={} regionX={} regionZ={} origin={} heading={} blockBudget={} timeBudgetMs={} exactShellCells={} falseExposureCount=0 inferredExposureCount=0 elapsedMs={}",
+                instanceId,
+                run.commandId,
+                ironProspectAtlas.epoch(),
+                planeId,
+                plan.plane().key(),
+                plan.plane().feetY(),
+                plan.plane().x(),
+                plan.plane().z(),
+                plan.origin(),
+                plan.heading().name(),
+                ironProspectAtlas.remainingBlocks(),
+                ironProspectAtlas.remainingActiveMs(),
+                ironProspectAtlas.rememberedCells(),
+                Math.max(0L, nowMs - run.startedAtMs)
+            );
+        }
+        LOGGER.info(
+            "mine_nearby_iron.workspace_plane_bootstrap.selected instanceId={} workspaceId={} workspaceSessionRevision={} commandId={} epoch={} planeId={} source={} feetY={} connectorKind={} heading={} laneOrigin={} laneOriginX={} laneOriginY={} laneOriginZ={} laneLength={} laneFreshShell={} freshShell={} laneExposureRatio={} exposureRatio={} connectorLength={} expandedCells={} turns={} projectedConnectorBreaks={} projectedLaneBreaks={} projectedTotalBreaks={} breadcrumbCountBefore={} returnAvailableBefore={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason=ordinary_plane_exhausted",
+            instanceId,
+            workspace.id(),
+            miningWorkspaceStore.sessionRevision(),
+            run.commandId,
+            ironProspectAtlas.epoch(),
+            planeId,
+            bootstrap.origin(),
+            bootstrap.origin().y(),
+            bootstrap.connectorKind().name(),
+            bootstrap.heading().name(),
+            bootstrap.laneOrigin(),
+            bootstrap.laneOrigin().x(),
+            bootstrap.laneOrigin().y(),
+            bootstrap.laneOrigin().z(),
+            bootstrap.lane().size(),
+            bootstrap.laneFreshShellCells(),
+            bootstrap.laneFreshShellCells(),
+            roundForLog(bootstrap.laneFreshShellPerBreak()),
+            roundForLog(bootstrap.laneFreshShellPerBreak()),
+            bootstrap.connectorCellCount(),
+            bootstrap.expandedCells(),
+            bootstrap.turns(),
+            bootstrap.connectorBreaks(),
+            bootstrap.laneProjectedBreaks(),
+            plan.projectedBreaks(),
+            breadcrumbsBefore,
+            workspaceReturnUsableFrom(bootstrap.origin()),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            Math.max(0L, nowMs - run.startedAtMs)
+        );
+        return true;
+    }
+
+    private void logIronWorkspacePlaneBootstrapRejected(
+        MinecraftClient client,
+        MineNearbyIronRun run,
+        MiningWorkspaceStore.Workspace workspace,
+        VoxelCell source,
+        String reason,
+        int expandedCells,
+        int cellsBefore,
+        int lanesBefore,
+        int connectorsBefore,
+        int breadcrumbsBefore,
+        long trailRevisionBefore,
+        long nowMs
+    ) {
+        boolean atlasMutation = cellsBefore != ironProspectAtlas.rememberedCells()
+            || lanesBefore != ironProspectAtlas.laneCount()
+            || connectorsBefore != ironProspectAtlas.connectorCount();
+        boolean breadcrumbMutation = breadcrumbsBefore != miningWorkspaceStore.breadcrumbCount()
+            || trailRevisionBefore != miningWorkspaceStore.trailRevision();
+        boolean tableIntact = workspace != null
+            && client != null
+            && client.world != null
+            && "crafting_table".equals(blockId(
+                client.world.getBlockState(blockPos(workspace.tablePlacement()))
+            ));
+        boolean furnaceIntact = workspace != null
+            && client != null
+            && client.world != null
+            && "furnace".equals(blockId(
+                client.world.getBlockState(blockPos(workspace.furnacePlacement()))
+            ));
+        LOGGER.info(
+            "mine_nearby_iron.workspace_plane_bootstrap.rejected instanceId={} workspaceId={} workspaceSessionRevision={} commandId={} epoch={} source={} feetY={} connectorLength=0 expandedCells={} turns=0 projectedConnectorBreaks=0 actualConnectorBreaks=0 atlasMutation={} breadcrumbMutation={} workspaceTableIntact={} workspaceFurnaceIntact={} returnAvailable={} breadcrumbCountBefore={} breadcrumbCountAfter={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason={}",
+            instanceId,
+            workspace == null ? "" : workspace.id(),
+            miningWorkspaceStore.sessionRevision(),
+            run == null ? "" : run.commandId,
+            ironProspectAtlas.epoch(),
+            source,
+            source == null ? Integer.MIN_VALUE : source.y(),
+            Math.max(0, expandedCells),
+            atlasMutation,
+            breadcrumbMutation,
+            tableIntact,
+            furnaceIntact,
+            source != null && workspaceReturnUsableFrom(source),
+            breadcrumbsBefore,
+            miningWorkspaceStore.breadcrumbCount(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            run == null ? 0L : Math.max(0L, nowMs - run.startedAtMs),
+            reason == null || reason.isBlank() ? "no_safe_connector" : reason
+        );
+    }
+
+    private int currentIronEpochProspectBlocks(MineNearbyIronRun run) {
+        return ironProspectAtlas.epochBlocks()
+            + (run == null || run.atlasAccounted ? 0 : Math.max(0, run.prospectBlocksBroken));
+    }
+
+    private boolean remainingIronWorkspacePlaneBootstrapRouteValid(
+        MinecraftClient client,
+        List<VoxelCell> route,
+        int activeIndex,
+        VoxelCell currentFeet
+    ) {
+        if (client == null || client.world == null) {
+            return false;
+        }
+        IronWorkspacePlaneBootstrapRevalidationPolicy.Window window =
+            IronWorkspacePlaneBootstrapRevalidationPolicy.window(
+                route,
+                activeIndex,
+                currentFeet
+            );
+        if (!window.valid()) {
+            return false;
+        }
+        if (window.nextIndex() >= route.size()) {
+            return true;
+        }
+        IronWorkspacePlaneBootstrapPlanner.Perception perception =
+            ironWorkspacePlaneBootstrapPerception(client, window.source());
+        VoxelCell previous = window.source();
+        for (int index = window.nextIndex(); index < route.size(); index++) {
+            VoxelCell feet = route.get(index);
+            VoxelCell head = new VoxelCell(feet.x(), feet.y() + 1, feet.z());
+            VoxelCell support = new VoxelCell(feet.x(), feet.y() - 1, feet.z());
+            if (!perception.isLoaded(feet)
+                || !perception.isLoaded(head)
+                || !perception.isLoaded(support)
+                || (!perception.isClear(feet) && !perception.isProspectable(feet))
+                || (!perception.isClear(head) && !perception.isProspectable(head))
+                || !perception.isStableSupport(feet)
+                || perception.isGravityBlock(support)
+                || perception.isLiquid(feet)
+                || perception.isLiquid(head)
+                || perception.isHazard(feet)
+                || perception.isHazard(head)
+                || perception.isAdjacentLava(feet)
+                || perception.isExcluded(feet)
+                || perception.isExcluded(head)
+                || perception.isExcluded(support)
+                || !IronWorkspacePlaneBootstrapPlanner.bidirectionallyReversibleLevelEdge(
+                    perception,
+                    previous,
+                    feet
+                )) {
+                return false;
+            }
+            previous = feet;
+        }
+        return true;
+    }
+
+    private void logIronWorkspacePlaneBootstrapProgress(
+        MineNearbyIronRun run,
+        VoxelCell reached,
+        int reachedIndex,
+        long nowMs
+    ) {
+        IronWorkspacePlaneBootstrapPlanner.Plan bootstrap = run == null
+            ? null
+            : run.workspacePlaneBootstrapPlan;
+        if (bootstrap == null || reached == null) {
+            return;
+        }
+        LOGGER.info(
+            "mine_nearby_iron.workspace_plane_bootstrap.progress instanceId={} workspaceId={} workspaceSessionRevision={} commandId={} epoch={} planeId={} source={} reached={} feetY={} heading={} laneOrigin={} connectorLength={} waypointIndex={} remainingConnectorCells={} actualConnectorBreaks={} breadcrumbCount={} returnAvailable={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason=grounded_forward_progress",
+            instanceId,
+            miningWorkspaceStore.workspace() == null ? "" : miningWorkspaceStore.workspace().id(),
+            miningWorkspaceStore.sessionRevision(),
+            run.commandId,
+            ironProspectAtlas.epoch(),
+            ironExposurePlaneId(run.exposureLanePlan),
+            bootstrap.origin(),
+            reached,
+            reached.y(),
+            bootstrap.heading().name(),
+            bootstrap.laneOrigin(),
+            bootstrap.connectorCellCount(),
+            reachedIndex,
+            Math.max(0, bootstrap.connector().size() - reachedIndex),
+            run.workspacePlaneBootstrapVerifiedConnectorBreaks,
+            miningWorkspaceStore.breadcrumbCount(),
+            workspaceReturnUsableFrom(reached),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            Math.max(0L, nowMs - run.startedAtMs)
+        );
+    }
+
+    private void logIronWorkspacePlaneBootstrapReached(
+        MinecraftClient client,
+        MineNearbyIronRun run,
+        VoxelCell reached,
+        long nowMs
+    ) {
+        IronWorkspacePlaneBootstrapPlanner.Plan bootstrap = run == null
+            ? null
+            : run.workspacePlaneBootstrapPlan;
+        MiningWorkspaceStore.Workspace workspace = miningWorkspaceStore.workspace();
+        if (bootstrap == null || reached == null) {
+            return;
+        }
+        int actualBreaks = run.workspacePlaneBootstrapVerifiedConnectorBreaks;
+        boolean tableIntact = workspace != null
+            && client != null
+            && client.world != null
+            && "crafting_table".equals(blockId(
+                client.world.getBlockState(blockPos(workspace.tablePlacement()))
+            ));
+        boolean furnaceIntact = workspace != null
+            && client != null
+            && client.world != null
+            && "furnace".equals(blockId(
+                client.world.getBlockState(blockPos(workspace.furnacePlacement()))
+            ));
+        run.exposureConnectorReachedLogged = true;
+        LOGGER.info(
+            "mine_nearby_iron.workspace_plane_bootstrap.reached instanceId={} workspaceId={} workspaceSessionRevision={} commandId={} epoch={} planeId={} source={} reached={} feetY={} heading={} laneOrigin={} connectorLength={} expandedCells={} turns={} projectedConnectorBreaks={} actualConnectorBreaks={} epochProspectBlocksBefore={} epochProspectBlocksAfter={} workspaceTableIntact={} workspaceFurnaceIntact={} returnAvailable={} breadcrumbCountBefore={} breadcrumbCountAfter={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason=lane_origin_reached",
+            instanceId,
+            workspace == null ? "" : workspace.id(),
+            miningWorkspaceStore.sessionRevision(),
+            run.commandId,
+            ironProspectAtlas.epoch(),
+            ironExposurePlaneId(run.exposureLanePlan),
+            bootstrap.origin(),
+            reached,
+            reached.y(),
+            bootstrap.heading().name(),
+            bootstrap.laneOrigin(),
+            bootstrap.connectorCellCount(),
+            bootstrap.expandedCells(),
+            bootstrap.turns(),
+            bootstrap.connectorBreaks(),
+            actualBreaks,
+            run.workspacePlaneBootstrapEpochBlocksBefore,
+            currentIronEpochProspectBlocks(run),
+            tableIntact,
+            furnaceIntact,
+            workspaceReturnUsableFrom(reached),
+            run.workspacePlaneBootstrapBreadcrumbsBefore,
+            miningWorkspaceStore.breadcrumbCount(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            Math.max(0L, nowMs - run.startedAtMs)
+        );
+    }
+
+    private void logIronWorkspaceBootstrapExposureLaneSelected(
         MineNearbyIronRun run,
         IronExposureLanePlanner.Plan plan,
         long nowMs
     ) {
+        if (run == null || plan == null) {
+            return;
+        }
+        LOGGER.info(
+            "mine_nearby_iron.exposure_lane.selected instanceId={} commandId={} epoch={} planeId={} laneIndex={} heading={} origin={} laneOrigin={} routeLength={} connectorLength={} predictedFreshShell={} predictedExposureRatio={} projectedBreaks={} overlap={} straightContinuation={} connectorKind=WORKSPACE_EGRESS blockBudget={} timeBudgetMs={} falseExposureCount=0 inferredExposureCount=0 elapsedMs={}",
+            instanceId,
+            run.commandId,
+            ironProspectAtlas.epoch(),
+            ironExposurePlaneId(plan),
+            ironProspectAtlas.laneCount(),
+            plan.heading().name(),
+            plan.origin(),
+            plan.laneOrigin(),
+            run.exposureLaneRoute.size(),
+            run.workspacePlaneBootstrapPlan == null
+                ? plan.connector().size()
+                : run.workspacePlaneBootstrapPlan.connectorCellCount(),
+            plan.freshShellCells(),
+            roundForLog(plan.freshShellPerBreak()),
+            plan.projectedBreaks(),
+            plan.overlapCells(),
+            plan.straightContinuation(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            Math.max(0L, nowMs - run.startedAtMs)
+        );
+    }
+
+    private void logActiveIronWorkspacePlaneBootstrapRejected(
+        MinecraftClient client,
+        MineNearbyIronRun run,
+        VoxelCell source,
+        String reason,
+        long nowMs
+    ) {
+        IronWorkspacePlaneBootstrapPlanner.Plan bootstrap = run == null
+            ? null
+            : run.workspacePlaneBootstrapPlan;
+        MiningWorkspaceStore.Workspace workspace = miningWorkspaceStore.workspace();
+        if (bootstrap == null) {
+            return;
+        }
+        int atlasCellsAfter = ironProspectAtlas.rememberedCells();
+        int atlasLanesAfter = ironProspectAtlas.laneCount();
+        int atlasConnectorsAfter = ironProspectAtlas.connectorCount();
+        int breadcrumbsAfter = miningWorkspaceStore.breadcrumbCount();
+        long trailRevisionAfter = miningWorkspaceStore.trailRevision();
+        boolean atlasChangedSinceSelection = run.workspacePlaneBootstrapAtlasCellsBefore != atlasCellsAfter
+            || run.workspacePlaneBootstrapAtlasLanesBefore != atlasLanesAfter
+            || run.workspacePlaneBootstrapAtlasConnectorsBefore != atlasConnectorsAfter;
+        boolean breadcrumbsChangedSinceSelection = run.workspacePlaneBootstrapBreadcrumbsBefore != breadcrumbsAfter
+            || run.workspacePlaneBootstrapTrailRevisionBefore != trailRevisionAfter;
+        LOGGER.info(
+            "mine_nearby_iron.workspace_plane_bootstrap.rejected instanceId={} workspaceId={} workspaceSessionRevision={} commandId={} epoch={} source={} feetY={} connectorLength={} expandedCells={} turns={} projectedConnectorBreaks={} actualConnectorBreaks={} atlasChangedSinceSelection={} atlasCellsBefore={} atlasCellsAfter={} atlasLanesBefore={} atlasLanesAfter={} atlasConnectorsBefore={} atlasConnectorsAfter={} breadcrumbsChangedSinceSelection={} breadcrumbCountBefore={} breadcrumbCountAfter={} trailRevisionBefore={} trailRevisionAfter={} workspaceTableIntact={} workspaceFurnaceIntact={} returnAvailable={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason={}",
+            instanceId,
+            workspace == null ? "" : workspace.id(),
+            miningWorkspaceStore.sessionRevision(),
+            run.commandId,
+            ironProspectAtlas.epoch(),
+            source,
+            source == null ? Integer.MIN_VALUE : source.y(),
+            bootstrap.connectorCellCount(),
+            bootstrap.expandedCells(),
+            bootstrap.turns(),
+            bootstrap.connectorBreaks(),
+            run.workspacePlaneBootstrapVerifiedConnectorBreaks,
+            atlasChangedSinceSelection,
+            run.workspacePlaneBootstrapAtlasCellsBefore,
+            atlasCellsAfter,
+            run.workspacePlaneBootstrapAtlasLanesBefore,
+            atlasLanesAfter,
+            run.workspacePlaneBootstrapAtlasConnectorsBefore,
+            atlasConnectorsAfter,
+            breadcrumbsChangedSinceSelection,
+            run.workspacePlaneBootstrapBreadcrumbsBefore,
+            breadcrumbsAfter,
+            run.workspacePlaneBootstrapTrailRevisionBefore,
+            trailRevisionAfter,
+            workspace != null && client != null && miningWorkspaceValid(client, workspace),
+            workspace != null && client != null && miningWorkspaceValid(client, workspace),
+            source != null && workspaceReturnUsableFrom(source),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            Math.max(0L, nowMs - run.startedAtMs),
+            reason
+        );
+    }
+
+    private boolean installIronExposureLane(
+        MinecraftClient client,
+        MineNearbyIronRun run,
+        IronExposureLanePlanner.Plan plan,
+        long nowMs
+    ) {
+        if (run != null && run.productiveBandRecovery
+            && !validMissionIronRecoveryPlan(client, run, plan)) {
+            rejectIronExposurePlane(run, "recovery_plan_invalid", nowMs);
+            return false;
+        }
         IronProspectAtlas.PlanRegistrationResult registration = ironProspectAtlas.registerPlan(
             plan.laneSignature(),
             plan.connectorSignature(),
@@ -13094,7 +14671,93 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 Math.max(0L, nowMs - run.startedAtMs)
             );
         }
+        if (run.productiveBandRecovery && !run.productiveBandRecoveryLaneLogged) {
+            run.productiveBandRecoveryLaneLogged = true;
+            MissionIronProductiveBandRecoveryPolicy.Decision recovery =
+                run.productiveBandRecoveryDecision;
+            LOGGER.info(
+                "mine_nearby_iron.productive_band_recovery.lane_selected instanceId={} commandId={} epoch={} feetY={} actualFeetY={} heading={} targetX={} targetZ={} planeId={} laneIndex={} routeLength={} connectorLength={} remainingBlocks={} remainingActiveMs={} elapsedMs={} reason=fresh_lane_selected budgetReset=false epochChanged=false",
+                instanceId,
+                run.commandId,
+                ironProspectAtlas.epoch(),
+                recovery == null || recovery.feet() == null ? -1 : recovery.feet().y(),
+                client.player == null ? Integer.MIN_VALUE : voxelFeet(client.player).y(),
+                recovery == null || recovery.heading() == null ? "none" : recovery.heading().name(),
+                recovery == null ? null : recovery.targetX(),
+                recovery == null ? null : recovery.targetZ(),
+                planeId,
+                ironProspectAtlas.laneCount(),
+                run.exposureLaneRoute.size(),
+                plan.connector().size(),
+                ironProspectAtlas.remainingBlocks(),
+                ironProspectAtlas.remainingActiveMs(),
+                productiveBandRecoveryElapsedMs(run, nowMs)
+            );
+        }
         return true;
+    }
+
+    private boolean validMissionIronRecoveryPlan(
+        MinecraftClient client,
+        MineNearbyIronRun run,
+        IronExposureLanePlanner.Plan plan
+    ) {
+        MissionIronProductiveBandRecoveryPolicy.Decision recovery = run == null
+            ? null
+            : run.productiveBandRecoveryDecision;
+        if (client == null || client.world == null || recovery == null || !recovery.admitted()
+            || plan == null || recovery.feet() == null || recovery.heading() == null
+            || !recovery.feet().equals(plan.origin())
+            || plan.plane() == null || plan.plane().feetY() != recovery.feet().y()
+            || !recovery.heading().equals(plan.heading())
+            || plan.lane().size() != IronExposureLanePlanner.LANE_LENGTH
+            || (!plan.connector().isEmpty()
+                && plan.connector().size() != IronExposureLanePlanner.LANE_SPACING)) {
+            return false;
+        }
+        List<VoxelCell> route = plan.completeRoute();
+        int expectedRouteLength = IronExposureLanePlanner.LANE_LENGTH
+            + plan.connector().size() + 1;
+        if (route.size() != expectedRouteLength) {
+            return false;
+        }
+        VoxelCell end = route.getLast();
+        int endpointDx = end.x() - recovery.feet().x();
+        int endpointDz = end.z() - recovery.feet().z();
+        int forwardProjection = endpointDx * recovery.heading().dx()
+            + endpointDz * recovery.heading().dz();
+        int lateralOffset = Math.abs(
+            endpointDx * -recovery.heading().dz()
+                + endpointDz * recovery.heading().dx()
+        );
+        if (forwardProjection != IronExposureLanePlanner.LANE_LENGTH
+            || (lateralOffset != 0 && lateralOffset != IronExposureLanePlanner.LANE_SPACING)) {
+            return false;
+        }
+        for (int index = 1; index < route.size(); index++) {
+            VoxelCell prior = route.get(index - 1);
+            VoxelCell current = route.get(index);
+            if (current.y() != recovery.feet().y()
+                || Math.abs(current.x() - prior.x()) + Math.abs(current.z() - prior.z()) != 1
+                || !isSafeMissionIronRecoveryRouteCell(client, current, plan.origin())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isSafeMissionIronRecoveryRouteCell(
+        MinecraftClient client,
+        VoxelCell feet,
+        VoxelCell allowedOrigin
+    ) {
+        if (!isSafeIronExposureProspectiveStance(client, feet)) {
+            return false;
+        }
+        BlockPos pos = blockPos(feet);
+        return !ironExposureCellExcluded(client, pos.down(), allowedOrigin)
+            && !ironExposureCellExcluded(client, pos, allowedOrigin)
+            && !ironExposureCellExcluded(client, pos.up(), allowedOrigin);
     }
 
     private ControlDecision completeIronExposureLane(
@@ -13131,12 +14794,122 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             ironProspectAtlas.remainingActiveMs(),
             Math.max(0L, nowMs - run.startedAtMs)
         );
+        ControlDecision recoveryBoundary = resolveMissionIronRecoveryLaneBoundary(effective, run, nowMs);
+        if (recoveryBoundary != null) {
+            return recoveryBoundary;
+        }
         run.prospectDirection = plan.heading();
         run.exposureLanePlan = null;
         run.exposureLaneRoute = List.of();
         run.exposureLaneRouteIndex = 0;
         run.exposureConnectorReachedLogged = false;
+        run.workspacePlaneBootstrapPlan = null;
+        run.workspacePlaneBootstrapProspectBlocksBefore = 0;
+        run.workspacePlaneBootstrapVerifiedConnectorBreaks = 0;
+        run.workspacePlaneBootstrapEpochBlocksBefore = 0;
+        run.workspacePlaneBootstrapBreadcrumbsBefore = 0;
+        run.workspacePlaneBootstrapAtlasCellsBefore = 0;
+        run.workspacePlaneBootstrapAtlasLanesBefore = 0;
+        run.workspacePlaneBootstrapAtlasConnectorsBefore = 0;
+        run.workspacePlaneBootstrapTrailRevisionBefore = 0L;
+        run.workspacePlaneBootstrapLastValidatedBreakRevision = 0L;
+        run.workspacePlaneBootstrapReachedLogged = false;
+        run.workspacePlaneBootstrapLastProgressAtMs = 0L;
+        run.workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+        run.workspacePlaneBootstrapTraversalLivenessPaused = false;
         return new ControlDecision(stopFrom(effective, "mine_nearby_iron_exposure_lane_completed"), InputState.stop());
+    }
+
+    private ControlDecision resolveMissionIronRecoveryLaneBoundary(
+        BrainLink.Intent effective,
+        MineNearbyIronRun run,
+        long nowMs
+    ) {
+        if (run == null || !run.productiveBandRecovery) {
+            return null;
+        }
+        if (run.productiveBandRecoveryLaneBoundaryHandled) {
+            return new ControlDecision(stopFrom(effective, "mine_nearby_iron_recovery_lane_boundary_handled"), InputState.stop());
+        }
+        MinecraftClient client = MinecraftClient.getInstance();
+        ClientPlayerEntity player = client == null ? null : client.player;
+        InventoryCounter.InventoryItemSnapshot inventory = InventoryCounter.countPlayerItem(player, OreKind.IRON.dropItemId);
+        MissionIronProductiveBandRecoveryPolicy.Request liveRequest =
+            captureMissionIronProductiveBandRecoveryRequest(client, player, effective);
+        IronExposureLanePlanner.Plan completedLane = run.exposureLanePlan;
+        boolean contextValid = run.commandId.equals(effective.commandId())
+            && productiveBandRecoveryContextFailure(client, liveRequest.feet()).isEmpty();
+        MissionIronRecoveryLaneBoundaryPolicy.Request request = new MissionIronRecoveryLaneBoundaryPolicy.Request(
+            true, run.productiveBandRecoveryLaneBoundaryHandled, contextValid, run.productiveBandRecoveryDecision,
+            liveRequest, completedLane, run.exposureLaneRouteIndex,
+            inventory.itemCount() - run.baselineRawIron >= run.targetDelta, null
+        );
+        MissionIronRecoveryLaneBoundaryPolicy.Decision decision = MissionIronRecoveryLaneBoundaryPolicy.assess(request);
+        IronExposureLanePlanner.Result normalContinuation = null;
+        if (decision.outcome() == MissionIronRecoveryLaneBoundaryPolicy.Outcome.ASSESS_CONTINUATION) {
+            // The old admission remains frozen. This result only permits a neutral
+            // handoff; the next ordinary command must independently plan from live feet.
+            normalContinuation = IronExposureLanePlanner.plan(IronExposureLanePlanner.Request.fromAtlas(
+                liveRequest.feet(), completedLane.heading(), ironExposureLanePerception(client, liveRequest.feet()),
+                ironProspectAtlas, false, false
+            ));
+            request = new MissionIronRecoveryLaneBoundaryPolicy.Request(
+                true, run.productiveBandRecoveryLaneBoundaryHandled, contextValid, run.productiveBandRecoveryDecision,
+                liveRequest, completedLane, run.exposureLaneRouteIndex,
+                inventory.itemCount() - run.baselineRawIron >= run.targetDelta, normalContinuation
+            );
+            decision = MissionIronRecoveryLaneBoundaryPolicy.assess(request);
+        }
+        if (decision.outcome() == MissionIronRecoveryLaneBoundaryPolicy.Outcome.ASSESS_CONTINUATION) {
+            decision = new MissionIronRecoveryLaneBoundaryPolicy.Decision(
+                MissionIronRecoveryLaneBoundaryPolicy.Outcome.REJECT, "invalid_boundary_decision");
+        }
+        run.productiveBandRecoveryLaneBoundaryHandled = true;
+        logMissionIronRecoveryLaneBoundary(effective, run, inventory, request, decision, normalContinuation, nowMs);
+        return switch (decision.outcome()) {
+            case INVENTORY_COMPLETE -> completeMineNearbyOre(
+                effective, run, inventory, nowMs, OreKind.IRON, "raw_iron_delta_verified");
+            case SAME_PLANE_CONTINUE -> continueMineNearbyIronOnSamePlane(
+                effective, run, inventory, nowMs, "recovery_lane_boundary");
+            case PLANE_EXHAUSTED -> {
+                rejectIronExposurePlane(run, decision.reason(), nowMs);
+                yield finishMineNearbyOreSearch(effective, run, inventory, nowMs, OreKind.IRON,
+                    "mine_nearby_iron_plane_exhausted:" + decision.reason());
+            }
+            case REJECT -> rejectMissionIronProductiveBandRecoveryBeforeAtlas(
+                effective, run, inventory, nowMs, decision.reason());
+            default -> rejectMissionIronProductiveBandRecoveryBeforeAtlas(
+                effective, run, inventory, nowMs, "invalid_boundary_decision");
+        };
+    }
+
+    private void logMissionIronRecoveryLaneBoundary(
+        BrainLink.Intent effective,
+        MineNearbyIronRun run,
+        InventoryCounter.InventoryItemSnapshot inventory,
+        MissionIronRecoveryLaneBoundaryPolicy.Request request,
+        MissionIronRecoveryLaneBoundaryPolicy.Decision decision,
+        IronExposureLanePlanner.Result normalContinuation,
+        long nowMs
+    ) {
+        IronExposureLanePlanner.Plan plan = request.completedLane();
+        LOGGER.info(
+            "mine_nearby_iron.productive_band_recovery.lane_boundary instanceId={} commandId={} epoch={} accountingPhase=pre_account outcome={} reason={} plannerEvaluated={} plannerAction={} plannerReason={} consideredCandidates={} completedOrigin={} frontier={} completedHeading={} routeIndex={} routeLength={} connectorLength={} laneLength={} commandStartedAtMs={} commandExpiresAtMs={} boundaryAtMs={} commandBlocks={} commandActiveMs={} cumulativeBlocks={} cumulativeActiveMs={} remainingBlocks={} remainingActiveMs={} atlasAccounted={} inventoryBefore={} inventoryAfter={} targetDelta={} budgetReset=false",
+            instanceId, run.commandId, ironProspectAtlas.epoch(), decision.outcome().name(), decision.reason(),
+            normalContinuation != null,
+            normalContinuation == null ? "not_evaluated" : normalContinuation.action().name(),
+            normalContinuation == null ? "not_evaluated" : normalContinuation.reason(),
+            normalContinuation == null ? -1 : normalContinuation.consideredCandidates(),
+            plan == null ? "none" : plan.origin(), request.live().feet(),
+            plan == null || plan.heading() == null ? "none" : plan.heading().name(),
+            request.reachedRouteIndex(), run.exposureLaneRoute.size(),
+            plan == null ? -1 : plan.connector().size(), plan == null ? -1 : plan.lane().size(),
+            run.startedAtMs, effective.expiresAtMs(), nowMs,
+            run.prospectBlocksBroken, Math.max(0L, nowMs - run.startedAtMs),
+            ironProspectAtlas.epochBlocks(), ironProspectAtlas.epochActiveMs(),
+            ironProspectAtlas.remainingBlocks(), ironProspectAtlas.remainingActiveMs(), run.atlasAccounted,
+            run.baselineRawIron, inventory.itemCount(), run.targetDelta
+        );
     }
 
     private static String ironExposurePlaneId(IronExposureLanePlanner.Plan plan) {
@@ -13171,6 +14944,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         run.exposurePlaneExhausted = true;
         run.exposurePlaneExhaustionReason = reason == null || reason.isBlank() ? "plane_exhausted" : reason;
+        logMissionIronProductiveBandRecoveryRejected(
+            run,
+            run.exposurePlaneExhaustionReason,
+            nowMs
+        );
         IronExposureLanePlanner.Plan plan = run.exposureLanePlan;
         String planeId = !run.exposurePlaneId.isBlank()
             ? run.exposurePlaneId
@@ -13254,16 +15032,17 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         StaircaseDescentPlanner.Direction2d heading = run.prospectDirection == null
             ? directionFromYaw(player.getYaw())
             : run.prospectDirection;
-        IronExposureLanePlanner.Result result = IronExposureLanePlanner.plan(
-            IronExposureLanePlanner.Request.fromAtlas(
+        IronExposureLanePlanner.Request laneRequest = IronExposureLanePlanner.Request.fromAtlas(
                 feet,
                 heading,
                 ironExposureLanePerception(client, feet),
                 ironProspectAtlas,
                 false,
                 false
-            )
-        );
+            );
+        IronExposureLanePlanner.Result result = run.productiveBandRecovery
+            ? IronExposureLanePlanner.planProductiveBandRecovery(laneRequest)
+            : IronExposureLanePlanner.plan(laneRequest);
         return new IronExposureContinuationAssessment(result.selected(), result.reason());
     }
 
@@ -13297,7 +15076,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             }
         }
         IronExposureLanePlanner.Plan plan = run.exposureLanePlan;
-        saveIronExposureLaneContinuation(run);
+        saveIronExposureLaneContinuation(run, false);
         LOGGER.info(
             "mine_nearby_iron.same_plane_continued instanceId={} commandId={} epoch={} planeId={} heading={} laneIndex={} routeIndex={} routeLength={} commandBlocks={} cumulativeBlocks={} commandActiveMs={} cumulativeActiveMs={} remainingBlocks={} remainingActiveMs={} inventoryDelta={} boundary={} elapsedMs={}",
             instanceId,
@@ -13442,20 +15221,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return true;
         }
         if (surfaceReturnTrailStore.active()) {
-            for (VoxelCell trailFeet : surfaceReturnTrailStore.trail()) {
-                if (trailFeet == null) {
-                    continue;
-                }
-                BlockPos trailPos = blockPos(trailFeet);
-                if (pos.equals(trailPos.down()) || pos.equals(trailPos) || pos.equals(trailPos.up())) {
-                    if (allowedOrigin != null) {
-                        BlockPos origin = blockPos(allowedOrigin);
-                        if (pos.equals(origin.down()) || pos.equals(origin) || pos.equals(origin.up())) {
-                            continue;
-                        }
-                    }
-                    return true;
-                }
+            if (IronWorkspacePlaneBootstrapRevalidationPolicy.surfaceTrailExcludes(
+                new VoxelCell(pos.getX(), pos.getY(), pos.getZ()),
+                surfaceReturnTrailStore.trail(),
+                allowedOrigin
+            )) {
+                return true;
             }
         }
         return false;
@@ -14439,32 +16210,20 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         );
     }
 
-    private void observeMiningWorkspaceRecoveryBreadcrumb(
-        MinecraftClient client,
+    private void logMiningWorkspaceRecoveryBreadcrumb(
         ClientPlayerEntity player,
-        BrainLink.Intent effective
+        BrainLink.Intent effective,
+        MiningWorkspaceBreadcrumbGapReconciler.Observation observation
     ) {
         if (effective == null
-            || !"descend_staircase".equals(effective.action())
+            || !"mine_nearby_iron".equals(effective.action())
             || !"mission:MINE_IRON_RECOVERY".equals(effective.reason())
             || effective.commandId() == null
             || effective.commandId().isBlank()
-            || client == null
-            || client.world == null
-            || player == null) {
+            || player == null
+            || observation == null) {
             return;
         }
-        miningWorkspaceStore.observeContext(
-            Integer.toString(System.identityHashCode(client.world)),
-            client.world.getRegistryKey().getValue().toString()
-        );
-        MiningWorkspaceBreadcrumbGapReconciler.Observation observation =
-            observeMiningWorkspaceBreadcrumb(
-                client,
-                player,
-                effective,
-                MiningWorkspaceBreadcrumbGapState.Context.MINE_IRON_RECOVERY
-            );
         VoxelCell feet = voxelFeet(player);
         boolean returnAvailable = workspaceReturnUsableFrom(feet);
         boolean shouldLogExtension = observation.extended()
@@ -14719,6 +16478,60 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             && intent.commandId().startsWith("mission-");
     }
 
+    private static boolean isExactMissionIronRecoveryIntent(BrainLink.Intent intent) {
+        return intent != null
+            && "mine_nearby_iron".equals(intent.action())
+            && "mission:MINE_IRON_RECOVERY".equals(intent.reason())
+            && intent.commandId() != null
+            && intent.commandId().startsWith("mission-");
+    }
+
+    private void observeProactiveIronRecoveryPreparationIntent(
+        MinecraftClient client,
+        BrainLink.Intent effective
+    ) {
+        IronToolReservePreparation preparation = pendingIronToolReservePreparation;
+        if (preparation == null || preparation.identity() == null) {
+            return;
+        }
+        IronExposureIdentityContinuation identity = preparation.identity();
+        if (client == null
+            || client.world == null
+            || identity.worldIdentity() != client.world
+            || !identity.dimensionId().equals(
+                client.world.getRegistryKey().getValue().toString())
+            || identity.workspaceSessionRevision() != miningWorkspaceStore.sessionRevision()
+            || identity.epoch() != ironProspectAtlas.epoch()) {
+            pendingIronToolReservePreparation = null;
+            ironToolReserveIdentityContinuation = null;
+            ironToolReserveResumeContinuation = null;
+            return;
+        }
+        ProactiveIronRecoveryRestockBridgePolicy.PreparationDecision decision =
+            ProactiveIronRecoveryRestockBridgePolicy.observePreparation(
+                preparation.sourceCommandId(),
+                preparation.admittedPreparationCommandId(),
+                preparation.admittedPreparationAction(),
+                effective == null ? null : effective.commandId(),
+                effective == null ? null : effective.action(),
+                effective == null ? null : effective.reason(),
+                effective == null ? null : effective.targetX(),
+                effective == null ? null : effective.targetY(),
+                effective == null ? null : effective.targetZ()
+            );
+        if (decision.status()
+            == ProactiveIronRecoveryRestockBridgePolicy.PreparationStatus.CLEAR) {
+            pendingIronToolReservePreparation = null;
+            ironToolReserveIdentityContinuation = null;
+            ironToolReserveResumeContinuation = null;
+        } else if (decision.admitPreparationCommand() && effective != null) {
+            pendingIronToolReservePreparation = preparation.withAdmittedPreparationCommand(
+                effective.commandId(),
+                effective.action()
+            );
+        }
+    }
+
     private void startIronToolReserveRestock(
         MinecraftClient client,
         ClientPlayerEntity player,
@@ -14754,6 +16567,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             commandId,
             preparation.identity(),
             preparation.commandBudget(),
+            preparation.sourceCommandId(),
+            preparation.restoreCommandBudget(),
             nowMs,
             workspace == null ? "" : workspace.id(),
             preparation.requiredDurability(),
@@ -14786,6 +16601,65 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             ironToolReserveRestockContext.cobblestone(),
             ironToolReserveRestockContext.sticks(),
             ironToolReserveRestockContext.planks()
+        );
+    }
+
+    private MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity
+        miningWorkspaceRecoveryTransactionIdentity(MinecraftClient client, boolean frozen) {
+        IronToolReserveRestockContext context = ironToolReserveRestockContext;
+        IronExposureIdentityContinuation liveIdentity = ironToolReserveIdentityContinuation;
+        if (context == null
+            || !miningWorkspaceTransaction.active()
+            || client == null
+            || client.world == null
+            || context.frontier() == null
+            || !context.frontier().equals(miningWorkspaceTransaction.frontier())) {
+            return null;
+        }
+        return new MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity(
+            miningWorkspaceTransaction.originalCommandId(),
+            miningWorkspaceTransaction.originalAction(),
+            miningWorkspaceTransaction.objectiveReason(),
+            client.world,
+            client.world.getRegistryKey().getValue().toString(),
+            miningWorkspaceTransaction.workspaceId(),
+            frozen
+                ? miningWorkspaceTransaction.workspaceSessionRevision()
+                : miningWorkspaceStore.sessionRevision(),
+            frozen
+                ? miningWorkspaceTransaction.workspaceTrailRevision()
+                : miningWorkspaceStore.trailRevision(),
+            frozen ? context.epoch() : ironProspectAtlas.epoch(),
+            frozen
+                ? context.planeId()
+                : (liveIdentity == null ? "none" : liveIdentity.planeId()),
+            frozen
+                ? context.identity().heading()
+                : (liveIdentity == null ? null : liveIdentity.heading()),
+            context.frontier()
+        );
+    }
+
+    private void beginMiningWorkspaceRecoveryFrontierResume(MinecraftClient client) {
+        MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity identity =
+            miningWorkspaceRecoveryTransactionIdentity(client, true);
+        if (identity != null) {
+            miningWorkspaceRecoveryFrontierResumeState.begin(identity);
+        }
+    }
+
+    private MiningWorkspaceRecoveryFrontierResumePolicy.RecoveryRequest
+        miningWorkspaceRecoveryRequest(MinecraftClient client, BrainLink.Intent effective) {
+        return new MiningWorkspaceRecoveryFrontierResumePolicy.RecoveryRequest(
+            effective == null ? "" : effective.commandId(),
+            effective == null ? "" : effective.action(),
+            effective == null ? "" : effective.reason(),
+            effective == null ? null : effective.targetX(),
+            effective == null ? null : effective.targetY(),
+            effective == null ? null : effective.targetZ(),
+            miningWorkspaceTransaction.atWorkspace(),
+            miningWorkspaceRecoveryTransactionIdentity(client, false),
+            miningWorkspaceTransaction.resumeRoute()
         );
     }
 
@@ -14832,12 +16706,15 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             Math.max(0L, nowMs - context.startedAtMs()),
             reason
         );
+        boolean frontierAlreadyRestored = requireFrontierResume
+            || ironToolReserveRestockAtFrozenLaneFrontier(player, context);
         ironToolReserveResumeContinuation = new IronToolReserveResumeContinuation(
             context.identity(),
             context.commandBudget(),
-            requireFrontierResume
+            context.restoreCommandBudget(),
+            frontierAlreadyRestored
         );
-        if (!requireFrontierResume) {
+        if (!frontierAlreadyRestored) {
             // A nearby/local table may require a same-plane sidestep.  Its frozen lane suffix is
             // no longer an exact route from the current stance, so resume from the preserved plane
             // identity instead of allowing that stale suffix to reject the whole plane.
@@ -14846,6 +16723,25 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         ironToolReserveIdentityContinuation = null;
         ironToolReserveRestockContext = null;
         return null;
+    }
+
+    private boolean ironToolReserveRestockAtFrozenLaneFrontier(
+        ClientPlayerEntity player,
+        IronToolReserveRestockContext context
+    ) {
+        IronExposureLaneContinuation continuation = ironExposureLaneContinuation;
+        if (player == null || context == null || continuation == null
+            || continuation.epoch() != context.epoch()
+            || continuation.routeIndex() < 1
+            || continuation.routeIndex() >= continuation.route().size()) {
+            return false;
+        }
+        VoxelCell feet = voxelFeet(player);
+        VoxelCell frozenSource = continuation.route().get(continuation.routeIndex() - 1);
+        return feet != null
+            && feet.equals(context.frontier())
+            && feet.equals(frozenSource)
+            && continuation.heading() == context.identity().heading();
     }
 
     private void recordIronToolReserveUnavailable(BrainLink.Intent effective) {
@@ -15040,6 +16936,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             == IronToolReserveRestockCompletionPolicy.Outcome.SUCCEEDED;
         boolean restockFailed = restockOutcome
             == IronToolReserveRestockCompletionPolicy.Outcome.FAILED;
+        if (restockSucceeded && miningWorkspaceRecoveryFrontierResumeState.active()) {
+            miningWorkspaceRecoveryFrontierResumeState.observeFrozenCraftCompletion(
+                priorCommandId,
+                completionReason
+            );
+        }
         if (restockIntent
             && ironToolReserveRestockContext == null
             && pendingIronToolReservePreparation != null) {
@@ -15108,6 +17010,29 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             || !miningWorkspaceTransaction.markReused(priorIntent.commandId())) {
             return;
         }
+        MiningWorkspaceStore.Workspace reusedWorkspace = miningWorkspaceStore.workspace();
+        boolean exactWorkspaceTableVerified = workstation == MiningWorkspaceTransaction.Workstation.TABLE
+            && reusedWorkspace != null
+            && priorCommandId.equals(lastVerifiedCraft3x3TableCommandId)
+            && lastVerifiedCraft3x3TableTarget != null
+            && blockPos(reusedWorkspace.tablePlacement()).equals(lastVerifiedCraft3x3TableTarget)
+            && client != null
+            && client.world != null
+            && client.world.getBlockState(lastVerifiedCraft3x3TableTarget).isOf(Blocks.CRAFTING_TABLE);
+        if (miningWorkspaceRecoveryFrontierResumeState.active()) {
+            miningWorkspaceRecoveryFrontierResumeState.observeExactTableReuse(
+                new MiningWorkspaceRecoveryFrontierResumePolicy.TableReuseEvidence(
+                    priorCommandId,
+                    miningWorkspaceTransaction.workspaceId(),
+                    workstation,
+                    exactWorkspaceTableVerified
+                )
+            );
+        }
+        if (priorCommandId.equals(lastVerifiedCraft3x3TableCommandId)) {
+            lastVerifiedCraft3x3TableCommandId = "";
+            lastVerifiedCraft3x3TableTarget = null;
+        }
         MiningWorkspaceTraversalController traversal = miningWorkspaceTransaction.traversal();
         LOGGER.info(
             "mining.workspace.transaction.reused instanceId={} workspaceId={} commandId={} action={} objectiveReason={} frozenFrontier={} routeLength={} breadcrumbCount={} mode={} waypointIndex={} remainingCells={} activeWaypoint={} stableFeet={} lastProgressAgeMs={} descentPhase={} reusedWorkstation={} elapsedMs={}",
@@ -15165,6 +17090,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             if (miningWorkspaceTransaction.atWorkspace()) {
                 if (MiningWorkspaceTransaction.replacementAction(effective.action(), effective.reason())) {
                     return suppressMiningWorkspaceReplacement(effective, workspace, nowMs);
+                }
+                ControlDecision recoveryFrontierResume =
+                    resolveMiningWorkspaceRecoveryFrontierResumeAdmission(
+                        client, player, effective, nowMs);
+                if (recoveryFrontierResume != null) {
+                    return recoveryFrontierResume;
                 }
                 if (MiningWorkspaceTransaction.resumeAction(effective.action(), effective.reason())) {
                     VoxelCell feet = voxelFeet(player);
@@ -15298,9 +17229,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         )) {
             return null;
         }
+        miningWorkspaceRecoveryFrontierResumeState.clear();
         attemptedMiningWorkspaceTransactionCommandIds.add(effective.commandId());
         if (isMissionIronToolRestockIntent(effective)) {
             startIronToolReserveRestock(client, player, effective, workspace, nowMs);
+            beginMiningWorkspaceRecoveryFrontierResume(client);
         }
         MiningWorkspaceTraversalController startedTraversal = miningWorkspaceTransaction.traversal();
         LOGGER.info(
@@ -15337,6 +17270,135 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         );
         return new ControlDecision(
             stopFrom(effective, "mining_workspace_transaction_return_selected"),
+            InputState.stop()
+        );
+    }
+
+    private ControlDecision resolveMiningWorkspaceRecoveryFrontierResumeAdmission(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        BrainLink.Intent effective,
+        long nowMs
+    ) {
+        if (!miningWorkspaceRecoveryFrontierResumeState.active()) {
+            if (isExactMissionIronRecoveryIntent(effective)
+                && "craft_stone_pickaxe".equals(miningWorkspaceTransaction.originalAction())
+                && "mission:MINE_IRON".equals(miningWorkspaceTransaction.objectiveReason())) {
+                return rejectMiningWorkspaceRecoveryFrontierResumeNeutral(
+                    effective, nowMs, "verified_restock_latch_missing");
+            }
+            return null;
+        }
+        MiningWorkspaceRecoveryFrontierResumePolicy.Admission admission =
+            miningWorkspaceRecoveryFrontierResumeState.assessRecovery(
+                miningWorkspaceRecoveryRequest(client, effective));
+        if (admission.status()
+            == MiningWorkspaceRecoveryFrontierResumePolicy.AdmissionStatus.NOT_APPLICABLE) {
+            return null;
+        }
+        if (!admission.resumeRequired()
+            || !miningWorkspaceRecoveryFrontierResumeState.recordResumeStarted(admission)) {
+            return rejectMiningWorkspaceRecoveryFrontierResumeNeutral(
+                effective,
+                nowMs,
+                admission.reason().isBlank() ? "frontier_resume_not_admitted" : admission.reason()
+            );
+        }
+        VoxelCell feet = voxelFeet(player);
+        if (!miningWorkspaceTransaction.beginResume(effective.commandId(), feet, nowMs)) {
+            return rejectMiningWorkspaceRecoveryFrontierResumeNeutral(
+                effective, nowMs, "resume_route_unavailable");
+        }
+        MiningWorkspaceRecoveryFrontierResumePolicy.FrozenRecovery recovery = admission.recovery();
+        MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity transaction = recovery.transaction();
+        LOGGER.info(
+            "mine_nearby_iron.productive_band_recovery.frontier_resume_required instanceId={} commandId={} restockCommandId={} action={} objectiveReason={} workspaceId={} workspaceSessionRevision={} workspaceTrailRevision={} epoch={} planeId={} heading={} frontierX={} frontierY={} frontierZ={} targetX={} targetZ={} routeLength={} remainingBlocks={} remainingTimeMs={} elapsedMs={} identityPreserved=true budgetReset=false reason={}",
+            instanceId,
+            recovery.commandId(),
+            transaction.originalCommandId(),
+            recovery.action(),
+            recovery.reason(),
+            transaction.workspaceId(),
+            transaction.workspaceSessionRevision(),
+            transaction.workspaceTrailRevision(),
+            transaction.epoch(),
+            transaction.planeId(),
+            recovery.heading() == null ? "none" : recovery.heading().name(),
+            recovery.frontier().x(),
+            recovery.frontier().y(),
+            recovery.frontier().z(),
+            recovery.targetX(),
+            recovery.targetZ(),
+            recovery.resumeRouteLength(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            miningWorkspaceTransaction.elapsedMs(nowMs),
+            admission.reason()
+        );
+        LOGGER.info(
+            "mining.workspace.return_selected instanceId={} commandId={} workspaceId={} start={} stance={} routeLength={} breadcrumbCount={} timeoutMs={} elapsedMs={} mode=resume transaction=true action={} objectiveReason={} frozenFrontier={}",
+            instanceId,
+            effective.commandId(),
+            miningWorkspaceTransaction.workspaceId(),
+            feet,
+            miningWorkspaceTransaction.frontier(),
+            miningWorkspaceTransaction.routeLength(),
+            miningWorkspaceTransaction.breadcrumbCount(),
+            MiningWorkspaceTraversal.timeoutMs(miningWorkspaceTransaction.routeLength()),
+            miningWorkspaceTransaction.elapsedMs(nowMs),
+            effective.action(),
+            effective.reason(),
+            miningWorkspaceTransaction.frontier()
+        );
+        return new ControlDecision(
+            stopFrom(effective, "mining_workspace_recovery_frontier_resume_selected"),
+            InputState.stop()
+        );
+    }
+
+    private ControlDecision rejectMiningWorkspaceRecoveryFrontierResumeNeutral(
+        BrainLink.Intent effective,
+        long nowMs,
+        String reason
+    ) {
+        MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity transaction =
+            miningWorkspaceRecoveryFrontierResumeState.snapshot().transaction();
+        MiningWorkspaceRecoveryFrontierResumePolicy.FrozenRecovery frozenRecovery =
+            miningWorkspaceRecoveryFrontierResumeState.snapshot().recovery();
+        boolean identityPreserved =
+            MiningWorkspaceRecoveryFrontierResumePolicy.identityPreservedForRejection(reason);
+        LOGGER.warn(
+            "mine_nearby_iron.productive_band_recovery.frontier_resume_rejected instanceId={} commandId={} restockCommandId={} action={} objectiveReason={} workspaceId={} workspaceSessionRevision={} workspaceTrailRevision={} epoch={} planeId={} heading={} frontier={} frozenTargetX={} frozenTargetZ={} actualTargetX={} actualTargetZ={} remainingBlocks={} remainingTimeMs={} elapsedMs={} identityPreserved={} budgetReset=false reason={}",
+            instanceId,
+            effective == null ? "" : effective.commandId(),
+            transaction == null ? "" : transaction.originalCommandId(),
+            effective == null ? "" : effective.action(),
+            effective == null ? "" : effective.reason(),
+            transaction == null ? "" : transaction.workspaceId(),
+            transaction == null ? -1L : transaction.workspaceSessionRevision(),
+            transaction == null ? -1L : transaction.workspaceTrailRevision(),
+            transaction == null ? -1 : transaction.epoch(),
+            transaction == null ? "none" : transaction.planeId(),
+            transaction == null || transaction.heading() == null
+                ? "none"
+                : transaction.heading().name(),
+            transaction == null ? null : transaction.frontier(),
+            frozenRecovery == null ? null : frozenRecovery.targetX(),
+            frozenRecovery == null ? null : frozenRecovery.targetZ(),
+            effective == null ? null : effective.targetX(),
+            effective == null ? null : effective.targetZ(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            miningWorkspaceTransaction.elapsedMs(nowMs),
+            identityPreserved,
+            reason
+        );
+        rejectIronToolReserveRestock(effective, nowMs, reason, true);
+        recordIronToolReserveUnavailable(effective);
+        miningWorkspaceRecoveryFrontierResumeState.clear();
+        miningWorkspaceTransaction.clear();
+        return new ControlDecision(
+            stopFrom(effective, MiningWorkspaceRecoveryFrontierResumePolicy.NEUTRAL_COMPLETION_REASON),
             InputState.stop()
         );
     }
@@ -15432,6 +17494,76 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     miningWorkspaceTransaction.originalAction(),
                     miningWorkspaceTransaction.objectiveReason()
                 );
+            if (miningWorkspaceRecoveryFrontierResumeState.resumeStarted()) {
+                BlockPos feetPos = player.getBlockPos();
+                BlockState feetState = client.world.getBlockState(feetPos);
+                BlockState headState = client.world.getBlockState(feetPos.up());
+                boolean dry = !player.isTouchingWater()
+                    && feetState.getFluidState().isEmpty()
+                    && headState.getFluidState().isEmpty();
+                boolean bodyClear = feetState.getCollisionShape(client.world, feetPos).isEmpty()
+                    && headState.getCollisionShape(client.world, feetPos.up()).isEmpty()
+                    && !isHazardBlockState(feetState)
+                    && !isHazardBlockState(headState);
+                boolean supportStable = isStableDescentSupport(client, feetPos.down())
+                    && !isHazardBlockState(client.world.getBlockState(feetPos.down()));
+                MiningWorkspaceRecoveryFrontierResumePolicy.Arrival arrival =
+                    miningWorkspaceRecoveryFrontierResumeState.recordFrontierArrival(
+                        miningWorkspaceRecoveryRequest(client, effective),
+                        feet,
+                        player.isOnGround(),
+                        dry,
+                        bodyClear,
+                        supportStable
+                    );
+                if (!arrival.restored()) {
+                    return rejectMiningWorkspaceRecoveryFrontierResumeNeutral(
+                        effective, nowMs, arrival.reason());
+                }
+                String restockFailure = completeIronToolReserveRestock(
+                    client,
+                    player,
+                    nowMs,
+                    "workspace_table_reused_recovery_frontier_restored",
+                    true
+                );
+                if (restockFailure != null) {
+                    return rejectMiningWorkspaceRecoveryFrontierResumeNeutral(
+                        effective, nowMs, "tool_reserve_identity_invalid:" + restockFailure);
+                }
+                MiningWorkspaceRecoveryFrontierResumePolicy.FrozenRecovery recovery = arrival.recovery();
+                MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity transaction = recovery.transaction();
+                LOGGER.info(
+                    "mine_nearby_iron.productive_band_recovery.frontier_restored instanceId={} commandId={} restockCommandId={} action={} objectiveReason={} workspaceId={} workspaceSessionRevision={} workspaceTrailRevision={} epoch={} planeId={} heading={} frontierX={} frontierY={} frontierZ={} targetX={} targetZ={} actualFeet={} remainingBlocks={} remainingTimeMs={} elapsedMs={} identityPreserved=true budgetReset=false reason={}",
+                    instanceId,
+                    recovery.commandId(),
+                    transaction.originalCommandId(),
+                    recovery.action(),
+                    recovery.reason(),
+                    transaction.workspaceId(),
+                    transaction.workspaceSessionRevision(),
+                    transaction.workspaceTrailRevision(),
+                    transaction.epoch(),
+                    transaction.planeId(),
+                    recovery.heading() == null ? "none" : recovery.heading().name(),
+                    recovery.frontier().x(),
+                    recovery.frontier().y(),
+                    recovery.frontier().z(),
+                    recovery.targetX(),
+                    recovery.targetZ(),
+                    feet,
+                    ironProspectAtlas.remainingBlocks(),
+                    ironProspectAtlas.remainingActiveMs(),
+                    miningWorkspaceTransaction.elapsedMs(nowMs),
+                    arrival.reason()
+                );
+                miningWorkspaceRecoveryFrontierResumeState.clear();
+                completeMiningWorkspaceTransaction(effective, nowMs, "recovery_frontier_restored", step);
+                return new ControlDecision(
+                    stopFrom(effective, "mining_workspace_recovery_frontier_restored"),
+                    InputState.stop()
+                );
+            }
             if (restockResume
                 == IronToolReserveRestockResumePolicy.Outcome.REJECT_STALE_CONTEXT) {
                 rejectIronToolReserveRestock(
@@ -15700,6 +17832,19 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 return handoff;
             }
             return rejectMiningWorkspaceTransaction(effective, nowMs, "route_invalidated");
+        }
+
+        if (miningWorkspaceRecoveryFrontierResumeState.active()) {
+            MiningWorkspaceRecoveryFrontierResumePolicy.TransactionIdentity reboundIdentity =
+                miningWorkspaceRecoveryTransactionIdentity(client, false);
+            if (!miningWorkspaceRecoveryFrontierResumeState
+                .rebindAfterVerifiedTrailRepair(reboundIdentity)) {
+                return rejectMiningWorkspaceTransaction(
+                    effective,
+                    nowMs,
+                    "recovery_frontier_identity_rebind_failed"
+                );
+            }
         }
 
         logMiningWorkspaceRouteSuffix(
@@ -16104,6 +18249,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             localRestockPossible ? "local_fallback_required" : "tool_reserve_unavailable"
         );
         if (activeTransaction) {
+            miningWorkspaceRecoveryFrontierResumeState.clear();
             miningWorkspaceTransaction.clear();
         }
         return new ControlDecision(stopFrom(effective, completionReason), InputState.stop());
@@ -16120,13 +18266,17 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         pendingIronToolReservePreparation = new IronToolReservePreparation(
             context.identity(),
             context.commandBudget(),
+            context.sourceCommandId(),
+            context.restoreCommandBudget(),
             context.requiredDurability(),
             context.spendableDurability(),
             context.reservedCount(),
             context.reserveFloor(),
             context.cobblestone(),
             context.sticks(),
-            context.planks()
+            context.planks(),
+            context.commandId(),
+            "craft_stone_pickaxe"
         );
         ironToolReserveRestockContext = null;
     }
@@ -16232,6 +18382,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (ironToolRestock) {
             recordIronToolReserveUnavailable(effective);
         }
+        miningWorkspaceRecoveryFrontierResumeState.clear();
         miningWorkspaceTransaction.clear();
         String completionReason = ironToolRestock
             ? ("mine_nearby_iron".equals(effective.action())
@@ -16346,6 +18497,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             );
             recordIronToolReserveUnavailable(feedbackIntent);
         }
+        miningWorkspaceRecoveryFrontierResumeState.clear();
         miningWorkspaceTransaction.clear();
     }
 
@@ -17114,6 +19266,14 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return failMineNearbyOre(effective, run, inventory, nowMs, oreKind, reason);
         }
         accountIronSearchCommand(run, nowMs);
+        preserveProactiveIronRecoveryRestockPreparation(
+            MinecraftClient.getInstance(),
+            MinecraftClient.getInstance().player,
+            run,
+            inventory,
+            nowMs,
+            reason
+        );
         ironProspectAtlas.markHeadingExhausted(run.prospectDirection);
         logIronAtlasRegionExhausted(run, inventory, nowMs, reason);
         int delta = Math.max(0, inventory.itemCount() - run.baselineRawIron);
@@ -17200,6 +19360,84 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         ironProspectAtlas.accountCommand(run.prospectBlocksBroken, Math.max(0L, nowMs - run.startedAtMs));
     }
 
+    private void parkActiveMissionIronRunOnIntentTransition(
+        BrainLink.Intent nextIntent,
+        long nowMs
+    ) {
+        MineNearbyIronRun activeRun = activeMineNearbyIron;
+        if (!freezeMissionIronRunAtCommandTransition(
+            activeRun,
+            nextIntent,
+            nowMs,
+            "effective_intent_transition"
+        )) {
+            return;
+        }
+        // The atlas, epoch, workspace store, and mission clocks deliberately survive. The old
+        // target/lane motors do not: a later recovery must plan from live geometry, never replay a
+        // stale target or lane suffix from the interrupted physical run.
+        ironExposureLaneContinuation = null;
+        clearMiningWorkspaceTravel(activeRun);
+        clearMissionIronRunLifecycleState(activeRun);
+        activeMineNearbyIron = null;
+    }
+
+    private boolean freezeMissionIronRunAtCommandTransition(
+        MineNearbyIronRun activeRun,
+        BrainLink.Intent nextIntent,
+        long nowMs,
+        String source
+    ) {
+        if (activeRun == null || nextIntent == null) {
+            return false;
+        }
+        boolean previouslyAccounted = activeRun.atlasAccounted;
+        boolean epochActiveBefore = ironProspectAtlas.epochActive();
+        MissionIronCommandReplacementPolicy.Decision decision =
+            MissionIronCommandReplacementPolicy.assess(
+                new MissionIronCommandReplacementPolicy.Request(
+                    activeRun.commandId,
+                    nextIntent.commandId(),
+                    previouslyAccounted,
+                    epochActiveBefore,
+                    activeRun.prospectBlocksBroken,
+                    Math.max(0L, nowMs - activeRun.startedAtMs)
+                )
+            );
+        if (!decision.transition()) {
+            return false;
+        }
+        int epochBefore = ironProspectAtlas.epoch();
+        boolean newlyAccounted = decision.account();
+        if (newlyAccounted) {
+            accountIronSearchCommand(activeRun, nowMs);
+        }
+        LOGGER.info(
+            "mine_nearby_iron.search_epoch.command_replaced instanceId={} commandId={} oldAction=mine_nearby_iron oldReason={} nextCommandId={} nextAction={} nextReason={} transitionAtMs={} epoch={} commandBlocks={} commandActiveMs={} cumulativeBlocks={} cumulativeActiveMs={} remainingBlocks={} remainingActiveMs={} previouslyAccounted={} epochActiveBefore={} newlyAccounted={} epochChanged={} budgetReset=false objectiveCompleted=false source={} reason={}",
+            instanceId,
+            activeRun.commandId,
+            activeRun.objectiveReason,
+            nextIntent.commandId(),
+            nextIntent.action(),
+            nextIntent.reason(),
+            nowMs,
+            ironProspectAtlas.epoch(),
+            decision.prospectBlocks(),
+            decision.activeMs(),
+            ironProspectAtlas.epochBlocks(),
+            ironProspectAtlas.epochActiveMs(),
+            ironProspectAtlas.remainingBlocks(),
+            ironProspectAtlas.remainingActiveMs(),
+            previouslyAccounted,
+            epochActiveBefore,
+            newlyAccounted,
+            ironProspectAtlas.epoch() != epochBefore,
+            source,
+            decision.reason()
+        );
+        return true;
+    }
+
     private void logIronAtlasRegionExhausted(
         MineNearbyIronRun run,
         InventoryCounter.InventoryItemSnapshot inventory,
@@ -17243,6 +19481,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (oreKind == OreKind.IRON) {
             clearMissionIronOwnedDropState(run);
             accountIronSearchCommand(run, nowMs);
+            logMissionIronProductiveBandRecoveryCompleted(run, inventory, nowMs, reason);
             boolean preserveEpoch = "partial_raw_iron_delta".equals(reason)
                 || "same_plane_continue".equals(reason)
                 || "tool_reserve_required".equals(reason);
@@ -17260,6 +19499,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     reason
                 );
                 ironProspectAtlas.completeEpoch();
+                clearProductiveBandRecoverySequence();
             } else if ("same_plane_continue".equals(reason)
                 || "tool_reserve_required".equals(reason)) {
                 LOGGER.info(
@@ -17281,6 +19521,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 && !"tool_reserve_required".equals(reason)) {
                 ironExposureLaneContinuation = null;
             }
+            clearMissionIronProductiveBandRecoveryState(run);
         }
         finishedMineNearbyOreCommandReasons(oreKind).put(run.commandId, oreKind.action + "_complete:" + reason);
         LOGGER.info(
@@ -17320,9 +19561,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         String reason
     ) {
         if (oreKind == OreKind.IRON) {
+            logMissionIronProductiveBandRecoveryRejected(run, reason, nowMs);
             clearMissionIronOwnedDropState(run);
             accountIronSearchCommand(run, nowMs);
             ironExposureLaneContinuation = null;
+            clearMissionIronProductiveBandRecoveryState(run);
         }
         finishedMineNearbyOreCommandReasons(oreKind).put(run.commandId, oreKind.action + "_failed:" + reason);
         LOGGER.warn(
@@ -25135,6 +27378,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     player.currentScreenHandler.syncId
                 );
             }
+            if (!commandId.equals(lastVerifiedCraft3x3TableCommandId)) {
+                lastVerifiedCraft3x3TableCommandId = "";
+                lastVerifiedCraft3x3TableTarget = null;
+            }
             LOGGER.info(
                 "{}.start instanceId={} commandId={} resultItem={} inventoryPlanksBefore={} inventoryCobblestoneBefore={} inventorySticksBefore={} inventoryIronIngotsBefore={} inventoryWoodenPickaxesBefore={} inventoryResultBefore={} inventoryStonePickaxesBefore={} inventoryStoneAxesBefore={} inventoryStoneSwordsBefore={} inventoryFurnacesBefore={} inventoryIronPickaxesBefore={} planksByItem={} cobblestoneByItem={} sticksByItem={} ironIngotsByItem={} woodenPickaxesByItem={} resultByItem={}",
                 action,
@@ -25433,6 +27680,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
 
         if (run.stage == Craft3x3ControlPlanner.Stage.START) {
+            if (run.tableOpenTarget != null
+                && client.world.getBlockState(run.tableOpenTarget).isOf(Blocks.CRAFTING_TABLE)) {
+                run.verifiedTableOpenTarget = run.tableOpenTarget.toImmutable();
+            }
             if (!run.appliedTableOpenRequestId.isBlank()) {
                 interactionAuthority.recordUseVerification(
                     run.appliedTableOpenRequestId,
@@ -25718,6 +27969,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             craft3x3ResultByItem(inventory, run.recipe),
             Math.max(0L, nowMs - run.startedAtMs)
         );
+        if (run.verifiedTableOpenTarget != null) {
+            lastVerifiedCraft3x3TableCommandId = run.commandId;
+            lastVerifiedCraft3x3TableTarget = run.verifiedTableOpenTarget.toImmutable();
+        }
         activeCraft3x3 = null;
         String completionReason = run.recipe.action() + "_complete:" + reason;
         finishedCraft3x3CommandReasons.put(run.commandId, completionReason);
@@ -25773,6 +28028,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             craft3x3ResultByItem(inventory, run.recipe),
             Math.max(0L, nowMs - run.startedAtMs)
         );
+        if (run.commandId.equals(lastVerifiedCraft3x3TableCommandId)) {
+            lastVerifiedCraft3x3TableCommandId = "";
+            lastVerifiedCraft3x3TableTarget = null;
+        }
         activeCraft3x3 = null;
         String completionReason = run.recipe.action() + "_failed:" + reason;
         finishedCraft3x3CommandReasons.put(run.commandId, completionReason);
@@ -33102,6 +35361,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     ) {
         double sideLookahead = treeSideGuardLookahead(client, player, intent);
         if (sideLookahead < MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD) return sideLookahead;
+        double ironOwnedDropLookahead = ironOwnedDropEdgeGuardLookahead(client, player, intent);
+        if (ironOwnedDropLookahead < MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD) {
+            return ironOwnedDropLookahead;
+        }
         double gatherTreeLookahead = gatherTreeBreakStanceEdgeGuardLookahead(client, player, intent);
         if (gatherTreeLookahead < MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD) {
             return gatherTreeLookahead;
@@ -33115,6 +35378,50 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return surfaceReturnLookahead;
         }
         return miningWorkspaceEdgeGuardLookahead(client, player, intent);
+    }
+
+    private double ironOwnedDropEdgeGuardLookahead(
+        MinecraftClient client,
+        ClientPlayerEntity player,
+        BrainLink.Intent intent
+    ) {
+        MineNearbyIronRun run = activeMineNearbyIron;
+        if (intent == null
+            || run == null
+            || !run.commandId.equals(intent.commandId())
+            || !"mine_nearby_iron_owned_drop_returning".equals(intent.action())
+            || !run.ownedDropPlaneController.active()) {
+            return MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD;
+        }
+        IronOwnedDropPlaneController traversal = run.ownedDropPlaneController;
+        if (traversal.phase() != IronOwnedDropPlaneController.Phase.RETURNING) {
+            return MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD;
+        }
+        List<VoxelCell> route = traversal.activeRoute();
+        int waypointIndex = traversal.waypointIndex();
+        VoxelCell waypoint = waypointIndex >= 0 && waypointIndex < route.size()
+            ? route.get(waypointIndex)
+            : null;
+        VoxelCell feet = voxelFeet(player);
+        VoxelCell stableFeet = traversal.stableFeet();
+        if (feet == null
+            || stableFeet == null
+            || waypoint == null
+            || !feet.equals(stableFeet)
+            || waypoint.y() != stableFeet.y()
+            || !MiningWorkspaceStore.reversible(stableFeet, waypoint)
+            || !isSafeIronExposureCurrentStance(client, waypoint)) {
+            return MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD;
+        }
+        // The route planner has already validated this exact adjacent stance in both
+        // directions. Clamp only the guard's horizontal lookahead to that waypoint so
+        // a gap farther down the cached route cannot veto the current safe step. This
+        // grants no edge exemption and never admits vertical movement.
+        return MiningWorkspaceTraversal.edgeGuardLookahead(
+            player.getX(),
+            player.getZ(),
+            waypoint
+        );
     }
 
     private double surfaceReturnEdgeGuardLookahead(
@@ -38604,10 +40911,58 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         int inspectedBefore,
         int prospectBlocksAlreadyBroken,
         boolean connectorReached,
-        StaircaseDescentPlanner.Direction2d heading
+        StaircaseDescentPlanner.Direction2d heading,
+        IronWorkspacePlaneBootstrapPlanner.Plan workspacePlaneBootstrapPlan,
+        int workspacePlaneBootstrapProspectBlocksAlreadyBroken,
+        int workspacePlaneBootstrapVerifiedConnectorBreaks,
+        int workspacePlaneBootstrapEpochBlocksBefore,
+        int workspacePlaneBootstrapBreadcrumbsBefore,
+        int workspacePlaneBootstrapAtlasCellsBefore,
+        int workspacePlaneBootstrapAtlasLanesBefore,
+        int workspacePlaneBootstrapAtlasConnectorsBefore,
+        long workspacePlaneBootstrapTrailRevisionBefore,
+        boolean workspacePlaneBootstrapReachedLogged,
+        long workspacePlaneBootstrapLastValidatedBreakRevision,
+        boolean verifiedResumeRequired
     ) {
         IronExposureLaneContinuation {
             route = route == null ? List.of() : List.copyOf(route);
+            workspacePlaneBootstrapProspectBlocksAlreadyBroken = Math.max(
+                0,
+                workspacePlaneBootstrapProspectBlocksAlreadyBroken
+            );
+            workspacePlaneBootstrapVerifiedConnectorBreaks = Math.max(
+                0,
+                workspacePlaneBootstrapVerifiedConnectorBreaks
+            );
+            workspacePlaneBootstrapEpochBlocksBefore = Math.max(
+                0,
+                workspacePlaneBootstrapEpochBlocksBefore
+            );
+            workspacePlaneBootstrapBreadcrumbsBefore = Math.max(
+                0,
+                workspacePlaneBootstrapBreadcrumbsBefore
+            );
+            workspacePlaneBootstrapAtlasCellsBefore = Math.max(
+                0,
+                workspacePlaneBootstrapAtlasCellsBefore
+            );
+            workspacePlaneBootstrapAtlasLanesBefore = Math.max(
+                0,
+                workspacePlaneBootstrapAtlasLanesBefore
+            );
+            workspacePlaneBootstrapAtlasConnectorsBefore = Math.max(
+                0,
+                workspacePlaneBootstrapAtlasConnectorsBefore
+            );
+            workspacePlaneBootstrapTrailRevisionBefore = Math.max(
+                0L,
+                workspacePlaneBootstrapTrailRevisionBefore
+            );
+            workspacePlaneBootstrapLastValidatedBreakRevision = Math.max(
+                0L,
+                workspacePlaneBootstrapLastValidatedBreakRevision
+            );
         }
     }
 
@@ -38669,6 +41024,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     private record IronToolReserveResumeContinuation(
         IronExposureIdentityContinuation identity,
         IronCommandBudgetContinuation budget,
+        boolean restoreCommandBudget,
         boolean frontierWasRestored
     ) {
     }
@@ -38677,6 +41033,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         String commandId,
         IronExposureIdentityContinuation identity,
         IronCommandBudgetContinuation commandBudget,
+        String sourceCommandId,
+        boolean restoreCommandBudget,
         long startedAtMs,
         String workspaceId,
         int requiredDurability,
@@ -38690,13 +41048,15 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     ) {
         IronToolReserveRestockContext {
             commandId = commandId == null ? "" : commandId;
+            sourceCommandId = sourceCommandId == null ? "" : sourceCommandId;
             workspaceId = workspaceId == null ? "" : workspaceId;
         }
 
         IronToolReserveRestockContext withCraftCompleted() {
             return new IronToolReserveRestockContext(
-                commandId, identity, commandBudget, startedAtMs, workspaceId, requiredDurability,
-                spendableDurability, reservedCount, reserveFloor, cobblestone, sticks, planks, true
+                commandId, identity, commandBudget, sourceCommandId, restoreCommandBudget,
+                startedAtMs, workspaceId, requiredDurability, spendableDurability, reservedCount,
+                reserveFloor, cobblestone, sticks, planks, true
             );
         }
 
@@ -38736,14 +41096,39 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     private record IronToolReservePreparation(
         IronExposureIdentityContinuation identity,
         IronCommandBudgetContinuation commandBudget,
+        String sourceCommandId,
+        boolean restoreCommandBudget,
         int requiredDurability,
         int spendableDurability,
         int reservedCount,
         int reserveFloor,
         int cobblestone,
         int sticks,
-        int planks
+        int planks,
+        String admittedPreparationCommandId,
+        String admittedPreparationAction
     ) {
+        IronToolReservePreparation {
+            sourceCommandId = sourceCommandId == null ? "" : sourceCommandId;
+            admittedPreparationCommandId = admittedPreparationCommandId == null
+                ? ""
+                : admittedPreparationCommandId;
+            admittedPreparationAction = admittedPreparationAction == null
+                ? ""
+                : admittedPreparationAction;
+        }
+
+        IronToolReservePreparation withAdmittedPreparationCommand(
+            String commandId,
+            String action
+        ) {
+            return new IronToolReservePreparation(
+                identity, commandBudget, sourceCommandId, restoreCommandBudget,
+                requiredDurability, spendableDurability, reservedCount, reserveFloor,
+                cobblestone, sticks, planks, commandId, action
+            );
+        }
+
         int epoch() {
             return identity == null ? -1 : identity.epoch();
         }
@@ -38763,10 +41148,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         VoxelCell frontier() {
             return identity == null ? null : identity.frontier();
         }
+
     }
 
     private static final class MineNearbyIronRun {
         final String commandId;
+        final String objectiveReason;
         final int baselineRawIron;
         final int targetDelta;
         final long startedAtMs;
@@ -38823,6 +41210,22 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         int exposureLaneProspectBlocksBefore = 0;
         boolean exposurePlaneSelectedLogged = false;
         boolean exposureConnectorReachedLogged = false;
+        IronWorkspacePlaneBootstrapPlanner.Plan workspacePlaneBootstrapPlan = null;
+        int workspacePlaneBootstrapProspectBlocksBefore = 0;
+        int workspacePlaneBootstrapVerifiedConnectorBreaks = 0;
+        int workspacePlaneBootstrapEpochBlocksBefore = 0;
+        int workspacePlaneBootstrapBreadcrumbsBefore = 0;
+        int workspacePlaneBootstrapAtlasCellsBefore = 0;
+        int workspacePlaneBootstrapAtlasLanesBefore = 0;
+        int workspacePlaneBootstrapAtlasConnectorsBefore = 0;
+        long workspacePlaneBootstrapTrailRevisionBefore = 0L;
+        final IronExposureBreakRevision verifiedIronExposureBreakRevision =
+            new IronExposureBreakRevision();
+        long workspacePlaneBootstrapLastValidatedBreakRevision = 0L;
+        boolean workspacePlaneBootstrapReachedLogged = false;
+        long workspacePlaneBootstrapLastProgressAtMs = 0L;
+        double workspacePlaneBootstrapBestDistance = Double.POSITIVE_INFINITY;
+        boolean workspacePlaneBootstrapTraversalLivenessPaused = false;
         boolean exposurePlaneExhausted = false;
         String exposurePlaneExhaustionReason = "";
         String exposurePlaneId = "";
@@ -38857,9 +41260,16 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         int restoredCommandProspectBlocks = 0;
         long restoredCommandActiveMs = 0L;
         boolean toolReserveBudgetRestored = false;
+        boolean productiveBandRecovery = false;
+        MissionIronProductiveBandRecoveryPolicy.Decision productiveBandRecoveryDecision = null;
+        boolean productiveBandRecoveryLaneBoundaryHandled = false;
+        boolean productiveBandRecoveryStartedLogged = false;
+        boolean productiveBandRecoveryLaneLogged = false;
+        boolean productiveBandRecoveryTerminalLogged = false;
 
         MineNearbyIronRun(
             String commandId,
+            String objectiveReason,
             int baselineRawIron,
             int targetDelta,
             long startedAtMs,
@@ -38868,6 +41278,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             Integer reservedIronPickaxeDurabilityFloor
         ) {
             this.commandId = commandId == null ? "" : commandId;
+            this.objectiveReason = objectiveReason == null ? "" : objectiveReason;
             this.baselineRawIron = baselineRawIron;
             this.targetDelta = Math.max(0, targetDelta);
             this.startedAtMs = startedAtMs;

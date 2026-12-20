@@ -47,6 +47,9 @@ jobs:
       - name: Offline test suite
         run: npm run test:unit
 
+      - name: Fabric brain tests
+        run: npm run test:brain
+
       - name: Research replays and dataset checks
         run: npm run test:research
 

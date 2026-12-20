@@ -302,6 +302,10 @@ test('collect reports no progress when a broken block yields no inventory delta'
   assert.equal(callCtx.callState.excluded.has(posKey(target)), true);
 });
 
+function itemDrop(id, position, name = 'diamond') {
+  return { id, name: 'item', displayName: 'Item', position, getDroppedItem: () => ({ name }) };
+}
+
 async function collectFastDigDrop(dropPosition) {
   const target = pos(1, 64, 0);
   const blocks = new Map([[posKey(target), target]]);
@@ -332,12 +336,7 @@ async function collectFastDigDrop(dropPosition) {
     canDigBlock: () => true,
     dig: async (block) => {
       blocks.delete(posKey(block.position));
-      bot.entities[17] = {
-        id: 17,
-        name: 'item',
-        displayName: 'Item',
-        position: dropPosition,
-      };
+      bot.entities[17] = itemDrop(17, dropPosition);
     },
     lookAt: async () => {},
     setControlState(control, value) {
@@ -418,12 +417,7 @@ test('collect fast-dig waits briefly for delayed dropped item entities', async (
     dig: async (block) => {
       blocks.delete(posKey(block.position));
       setTimeout(() => {
-        bot.entities[18] = {
-          id: 18,
-          name: 'item',
-          displayName: 'Item',
-          position: pos(1.9, 64, 0.4),
-        };
+        bot.entities[18] = itemDrop(18, pos(1.9, 64, 0.4));
       }, 30);
     },
     lookAt: async () => {},
@@ -457,21 +451,21 @@ test('collect fast-dig waits briefly for delayed dropped item entities', async (
   assert.equal(forwardCalls > 0, true);
 });
 
-test('collect retries nearby dropped items after collectBlock completes without pickup', async () => {
+function collectBlockPickup(t) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const target = pos(4, 64, 0);
   const blocks = new Map([[posKey(target), target]]);
-  let diamondCount = 0;
-  let collectBlockCalls = 0;
-  let forwardCalls = 0;
+  const items = [];
+  const looks = [];
+  const controls = [];
+  const callCtx = ctx();
   const bot = makeBot({
     entity: {
       isInWater: false,
       onGround: true,
       position: pos(0, 64, 0),
     },
-    inventory: {
-      items: () => (diamondCount > 0 ? [{ name: 'diamond', count: diamondCount }] : []),
-    },
+    inventory: { items: () => items },
     findBlocks: () => [...blocks.values()],
     blockAt: (p) => (blocks.has(posKey(p))
       ? {
@@ -483,48 +477,98 @@ test('collect retries nearby dropped items after collectBlock completes without 
     dig: async () => {
       throw new Error('fast dig should not run for this collectBlock recovery test');
     },
-    lookAt: async () => {},
+    lookAt: async (position) => { looks.push(position.x); },
     setControlState(control, value) {
-      if (control === 'forward' && value && bot.entities[19]) {
-        forwardCalls += 1;
-        delete bot.entities[19];
-        diamondCount = 1;
-      }
+      if (value) controls.push(control);
     },
     collectBlock: {
       collect: async (targetEntity) => {
-        collectBlockCalls += 1;
-        if (targetEntity?.name === 'item') {
-          delete bot.entities[targetEntity.id];
-          diamondCount = 1;
-          return;
-        }
+        assert.equal(targetEntity.name, 'diamond_ore');
         blocks.delete(posKey(targetEntity.position));
-        bot.entities[19] = {
-          id: 19,
-          name: 'item',
-          displayName: 'Item',
-          position: pos(4.7, 64, 0.4),
-        };
       },
     },
   });
-
-  const result = await runCollect(bot, {
+  const collect = () => runCollect(bot, {
     block: 'diamond_ore',
     count: 1,
     maxDistance: 16,
     progressItems: ['diamond'],
     finishTree: false,
-    pickupWaitMs: 1,
-    fastDigPostPickupWaitMs: 100,
-  }, ctx());
+    pickupWaitMs: 1000,
+    postPickupWaitMs: 200,
+  }, callCtx);
+  async function advance(ms = 0) {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return { bot, callCtx, collect, advance, looks, controls, items };
+}
 
-  assert.equal(result.ok, true);
-  assert.equal(result.reason, 'collected 1 diamond_ore');
-  assert.equal(diamondCount, 1);
-  assert.equal(collectBlockCalls, 1);
-  assert.equal(forwardCalls > 0, true);
+test('collect starts pickup as soon as matching metadata arrives and ignores closer unrelated loot', async (t) => {
+  const { bot, collect, advance, looks, controls, items } = collectBlockPickup(t);
+  bot.entities[16] = itemDrop(16, pos(11, 64, 0.5));
+  bot.entities[17] = { ...itemDrop(17, pos(4.5, 64, 0.5)), isValid: false };
+  bot.entities[18] = itemDrop(18, pos(4.5, 64, 0.5), 'dirt');
+  bot.entities[19] = {
+    id: 19, name: 'item', position: pos(4.7, 64, 0.4),
+    getDroppedItem() { throw new Error('metadata pending'); },
+  };
+  const running = collect();
+  await advance();
+  assert.deepEqual(looks, []);
+  bot.entities[19].getDroppedItem = () => ({ name: 'diamond' });
+  await advance(50);
+  assert.deepEqual(looks, [4.7]);
+  assert.ok(controls.includes('forward'));
+  delete bot.entities[19];
+  await advance(100);
+  assert.deepEqual(looks, [4.7]);
+  items.push({ name: 'diamond', count: 1 });
+  await advance(50);
+  assert.equal((await running).reason, 'collected 1 diamond_ore');
+});
+
+test('collect follows a merged stack but credits only the actual inventory gain', async (t) => {
+  const { bot, collect, advance, looks, items, callCtx } = collectBlockPickup(t);
+  bot.entities[19] = itemDrop(19, pos(4.7, 64, 0.4));
+  const running = collect();
+  await advance();
+  delete bot.entities[19];
+  bot.entities[20] = itemDrop(20, pos(5.2, 64, 0.4));
+  bot.entities[20].getDroppedItem = () => ({ name: 'diamond', count: 8 });
+  await advance(100);
+  assert.deepEqual(looks, [4.7, 5.2]);
+  items.push({ name: 'diamond', count: 2 });
+  await advance(100);
+  assert.equal((await running).ok, true);
+  assert.equal(callCtx.callState.collectedSoFar, 2);
+});
+
+test('a vanished matching drop cannot start movement or satisfy the goal without inventory growth', async (t) => {
+  const { bot, collect, advance, controls, callCtx } = collectBlockPickup(t);
+  bot.entities[19] = itemDrop(19, pos(4.7, 64, 0.4));
+  bot.lookAt = async () => { delete bot.entities[19]; };
+  const running = collect();
+  await advance();
+  assert.deepEqual(controls, []);
+  await advance(199);
+  assert.equal(callCtx.callState.excluded.size, 0);
+  await advance(1);
+  assert.equal((await running).ok, false);
+  assert.equal(callCtx.callState.collectedSoFar, 0);
+});
+
+test('collect respects a reactive interruption while turning toward an early drop', async (t) => {
+  const { bot, collect, advance, controls, callCtx } = collectBlockPickup(t);
+  const controller = new AbortController();
+  callCtx.signal = controller.signal;
+  bot.entities[19] = itemDrop(19, pos(4.7, 64, 0.4));
+  bot.lookAt = async () => { controller.abort('reactive-preempt'); };
+  const running = collect();
+  await advance();
+  assert.equal((await running).preempted, true);
+  assert.deepEqual(controls, []);
+  assert.equal(callCtx.callState.collectedSoFar, 0);
 });
 
 function makeLogCollectionBot(logs) {

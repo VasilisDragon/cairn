@@ -47,6 +47,10 @@ export async function nudgeTowardItemEntity(bot, target, ctx = {}, opts = {}) {
         setPickupControl(bot, 'jump', false, reason);
       } else {
         await lookAtPickupTarget(bot, entity.position, ctx.signal, reason);
+        // Turning can span an interruption, pickup or stack merge.
+        if (ctx.signal?.aborted || isComplete() || Date.now() - startedAtMs >= maxMs) continue;
+        const live = getTarget();
+        if (!live || live.id !== entity.id) continue;
         if (useSneak) setPickupControl(bot, 'sneak', true, reason);
         setPickupControl(bot, 'sprint', false, reason);
         setPickupControl(bot, 'forward', true, reason);

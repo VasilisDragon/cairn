@@ -36,7 +36,7 @@ import {
   worldModelFromContext,
 } from './_pathing.js';
 import { acquirePathfinder, releasePathfinder } from './_ownership.js';
-import { nudgeTowardItemEntity } from './item_pickup.js';
+import { isDroppedItemEntity, nudgeTowardItemEntity } from './item_pickup.js';
 
 const { Movements, goals: pathfinderGoals = {} } = pkgPathfinder;
 const { GoalGetToBlock } = pathfinderGoals;
@@ -545,15 +545,19 @@ export async function run(bot, params, ctx) {
       continue;
     }
 
-    // Pickup happens via item-drop entities and can lag the dig completion
-    // briefly. Give it a moment, then measure delta against the pre-call count.
+    // A matching item can start pickup early. Only inventory growth counts
+    // as progress, including when the item disappears or merges.
     const cleanupAfterGoalAtTargetStart = isSatisfiedLogCleanupTarget(s, goal);
     const basePickupWaitMs = outcome.mode === 'fastDig'
       ? positiveFiniteNumber(params.fastDigPickupWaitMs ?? config.executor?.fastDigPickupWaitMs ?? FAST_DIG_PICKUP_WAIT_MS)
       : positiveFiniteNumber(params.pickupWaitMs ?? config.executor?.collectPickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS);
     const pickupWaitMs = applySatisfiedTreeCleanupPickupCap(basePickupWaitMs, cleanupAfterGoalAtTargetStart);
     const inventoryWaitStartedAt = Date.now();
-    let after = await waitForInventoryDelta(bot, progressItems, haveBefore, pickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS, ctx.signal);
+    const findDrop = () => nearestDroppedItemEntity(bot, s.currentTarget, progressItems);
+    let after = await waitForInventoryDelta(
+      bot, progressItems, haveBefore, pickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS, ctx.signal,
+      cleanupAfterGoalAtTargetStart ? null : findDrop,
+    );
     if (after.preempted) {
       return { preempted: true, reason: 'reactive preempt during collect inventory wait', state: buildSnapshot(bot, ctx) };
     }
@@ -572,6 +576,7 @@ export async function run(bot, params, ctx) {
       waitedMs: Date.now() - inventoryWaitStartedAt,
       maxMs: pickupWaitMs ?? DEFAULT_PICKUP_WAIT_MS,
       delta,
+      dropNearby: after.dropNearby === true,
     });
     if (delta <= 0) {
       if (cleanupAfterGoalAtTargetStart) {
@@ -586,6 +591,8 @@ export async function run(bot, params, ctx) {
           mode: outcome.mode ?? 'collectBlock',
           progressItems,
           haveBefore,
+          findDrop,
+          dropNearby: after.dropNearby,
         });
         log.executor.info(outcome.mode === 'fastDig' ? 'collect.fast-dig.pickup' : 'collect.drop-pickup', {
           pos: s.currentTarget,
@@ -1436,14 +1443,15 @@ function inventoryExceededBaselinePredicate(bot, names, baseline) {
   };
 }
 
-async function waitForInventoryDelta(bot, names, baseline, maxMs, signal) {
+async function waitForInventoryDelta(bot, names, baseline, maxMs, signal, findDrop = null) {
   const start = Date.now();
   while (Date.now() - start < maxMs) {
     const current = countProgressInventory(bot, names);
     if (!current.ok) return signal?.aborted ? { preempted: true } : current;
     if (current.count > baseline) return current;
     if (signal?.aborted) return { preempted: true };
-    await new Promise((r) => setTimeout(r, 50));
+    if (findDrop?.()) return { ...current, dropNearby: true };
+    await sleep(Math.min(FAST_DIG_DROP_APPEAR_POLL_MS, maxMs - (Date.now() - start)), signal);
   }
   const current = countProgressInventory(bot, names);
   if (!current.ok) return signal?.aborted ? { preempted: true } : current;
@@ -1463,12 +1471,9 @@ async function collectNearbyDropAfterDig(bot, targetPosition, ctx, opts = {}) {
   const isFastDig = opts.mode === 'fastDig';
   const appearMs = isFastDig ? FAST_DIG_DROP_APPEAR_MS : COLLECT_BLOCK_DROP_APPEAR_MS;
   const nudgeMs = isFastDig ? FAST_DIG_DROP_NUDGE_MS : COLLECT_BLOCK_DROP_NUDGE_MS;
-  const found = await waitForNearbyDroppedItemEntity(bot, targetPosition, ctx.signal, {
-    radius: FAST_DIG_DROP_SEARCH_RADIUS,
-    maxMs: appearMs,
-    intervalMs: FAST_DIG_DROP_APPEAR_POLL_MS,
-    isComplete,
-  });
+  const found = await waitForNearbyDroppedItemEntity(
+    opts.findDrop, isComplete, ctx.signal, opts.dropNearby ? 0 : appearMs,
+  );
   if (found.preempted) return found;
   if (found.complete) return found;
   const entity = found.entity;
@@ -1478,14 +1483,15 @@ async function collectNearbyDropAfterDig(bot, targetPosition, ctx, opts = {}) {
   // block when the item already needs a route.
   const local = isFastDig && needsRoutedPickup(bot, targetPosition, entity)
     ? { ok: false, skipped: true, reason: 'drop requires routed pickup' }
-    : await nudgeTowardItemEntity(bot, () => nearestDroppedItemEntity(bot, targetPosition, FAST_DIG_DROP_SEARCH_RADIUS), ctx, {
+    : await nudgeTowardItemEntity(bot, opts.findDrop, ctx, {
         maxMs: nudgeMs,
         intervalMs: FAST_DIG_DROP_NUDGE_INTERVAL_MS,
         closeDistance: FAST_DIG_DROP_CLOSE_DISTANCE,
         isComplete,
       });
   if (local.preempted || local.ok) return local;
-  const fallbackEntity = nearestDroppedItemEntity(bot, targetPosition, FAST_DIG_DROP_SEARCH_RADIUS) || entity;
+  const fallbackEntity = opts.findDrop();
+  if (!fallbackEntity || ctx.signal?.aborted) return local;
   const fallbackTimeoutMs = isFastDig && !needsRoutedPickup(bot, targetPosition, fallbackEntity)
     ? FAST_DIG_DROP_FALLBACK_TIMEOUT_MS
     : COLLECT_BLOCK_DROP_FALLBACK_TIMEOUT_MS;
@@ -1519,49 +1525,35 @@ async function collectNearbyDropAfterDig(bot, targetPosition, ctx, opts = {}) {
   }
 }
 
-async function waitForNearbyDroppedItemEntity(bot, targetPosition, signal, opts = {}) {
+async function waitForNearbyDroppedItemEntity(findDrop, isComplete, signal, maxMs) {
   const startedAtMs = Date.now();
-  const maxMs = opts.maxMs ?? FAST_DIG_DROP_APPEAR_MS;
-  const intervalMs = opts.intervalMs ?? FAST_DIG_DROP_APPEAR_POLL_MS;
-  const radius = opts.radius ?? FAST_DIG_DROP_SEARCH_RADIUS;
-  const isComplete = typeof opts.isComplete === 'function' ? opts.isComplete : null;
-  let createdEntity = null;
-  const onEntityCreate = (entity) => {
-    if (!createdEntity && isNearbyDroppedItemEntity(entity, targetPosition, radius)) {
-      createdEntity = entity;
+  while (true) {
+    const waitedMs = Date.now() - startedAtMs;
+    if (signal?.aborted) {
+      return { preempted: true, reason: 'reactive preempt during dropped item lookup', waitedMs };
     }
-  };
-  if (typeof bot?.on === 'function') bot.on('entityCreate', onEntityCreate);
-  try {
-    while (Date.now() - startedAtMs <= maxMs) {
-      if (signal?.aborted) {
-        return { preempted: true, reason: 'reactive preempt during dropped item lookup', waitedMs: Date.now() - startedAtMs };
-      }
-      if (isComplete?.()) {
-        return {
-          ok: true,
-          complete: true,
-          kind: 'inventoryDelta',
-          reason: 'inventory delta observed before dropped item lookup completed',
-          waitedMs: Date.now() - startedAtMs,
-        };
-      }
-      const entity = nearestDroppedItemEntity(bot, targetPosition, radius) ||
-        (isNearbyDroppedItemEntity(createdEntity, targetPosition, radius) ? createdEntity : null);
-      if (entity) return { entity, waitedMs: Date.now() - startedAtMs };
-      await sleep(intervalMs, signal);
+    if (isComplete?.()) {
+      return {
+        ok: true,
+        complete: true,
+        kind: 'inventoryDelta',
+        reason: 'inventory delta observed before dropped item lookup completed',
+        waitedMs,
+      };
     }
-    return { entity: null, waitedMs: Date.now() - startedAtMs };
-  } finally {
-    if (typeof bot?.removeListener === 'function') bot.removeListener('entityCreate', onEntityCreate);
+    // Use the live entity list. An earlier spawn event can outlive the stack.
+    const entity = findDrop();
+    if (entity || waitedMs >= maxMs) return { entity, waitedMs };
+    await sleep(Math.min(FAST_DIG_DROP_APPEAR_POLL_MS, maxMs - waitedMs), signal);
   }
 }
 
-function nearestDroppedItemEntity(bot, targetPosition, maxDistance) {
+function nearestDroppedItemEntity(bot, targetPosition, progressItems) {
   if (!targetPosition || !bot.entities) return null;
   const center = new Vec3(targetPosition.x + 0.5, targetPosition.y + 0.5, targetPosition.z + 0.5);
   const candidates = Object.values(bot.entities)
-    .filter((entity) => isDroppedItemEntity(entity) && entity.position && distance(entity.position, center) <= maxDistance)
+    .filter((entity) => isDroppedItemEntity(entity) && entity.isValid !== false && entity.position &&
+      distance(entity.position, center) <= FAST_DIG_DROP_SEARCH_RADIUS && matchesProgressItem(entity, progressItems))
     .sort((a, b) => (
       distance(a.position, center) - distance(b.position, center) ||
       String(a.id ?? '').localeCompare(String(b.id ?? ''))
@@ -1569,15 +1561,13 @@ function nearestDroppedItemEntity(bot, targetPosition, maxDistance) {
   return candidates[0] || null;
 }
 
-function isNearbyDroppedItemEntity(entity, targetPosition, maxDistance) {
-  if (!targetPosition || !entity?.position || !isDroppedItemEntity(entity)) return false;
-  const center = new Vec3(targetPosition.x + 0.5, targetPosition.y + 0.5, targetPosition.z + 0.5);
-  return distance(entity.position, center) <= maxDistance;
-}
-
-function isDroppedItemEntity(entity) {
-  return entity?.name === 'item' ||
-    entity?.displayName === 'Item';
+function matchesProgressItem(entity, progressItems) {
+  try {
+    return progressItems.includes(entity.getDroppedItem?.()?.name);
+  } catch {
+    // The item metadata packet may arrive after the entity spawns.
+    return false;
+  }
 }
 
 function sleep(ms, signal) {

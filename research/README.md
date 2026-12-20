@@ -8,6 +8,7 @@ CSVs without installing Minecraft or calling a model.
 ## Choose a question
 
 | Question | What you can check |
+| Did the fish reach the chest? | [Reconcile ten fishing runs](mineflayer/fishing/README.md) using pickups, deposit receipts and final inventories. |
 | --- | --- |
 | Which iron pickaxe runs counted? | [Follow all 28 attempts](../reports/overnight-phase2/iron-tier-reliability.md#follow-all-28-attempts) and see why five successes qualified. |
 | Did a valid reply get the bot unstuck? | Join [857 requests](mineflayer/advisor-calls.csv) to [mission outcomes](#did-the-next-accepted-reply-get-the-bot-unstuck). Compare [five advisor decisions](../reports/README.md#advisor-calibration). |

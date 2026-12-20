@@ -69,3 +69,31 @@ test('each Fabric cohort counts five distinct attempts, even when a step repeats
   assert.equal(reached('crafted_iron_pickaxe'), 4);
   assert.equal(reached('mission_done'), 0);
 });
+
+test('fishing pickups reconcile with reported deposits and remaining inventory', () => {
+  const file = new URL('mineflayer/fishing/observations.json', import.meta.url);
+  const runs = JSON.parse(readFileSync(file, 'utf8'));
+  const fishing = rows('mineflayer/advisor.csv').filter(row => row.task === 'fishing');
+  const reports = new Map(fishing.map(row => [row.trace, row]));
+  const servers = new Map(rows('mineflayer/traces.csv').map(row => [row.trace, row]));
+  assert.deepEqual(runs.map(run => run.trace).sort(), [...reports.keys()].sort());
+  assert.equal(runs.filter(run => run.receipt).length, 3);
+
+  for (const run of runs) {
+    const { trace, receipt, finalInventory } = run;
+    const report = reports.get(trace);
+    assert.equal(run.failedResults + run.queueFailures, Number(report.failed_skill_count), trace);
+    if (receipt) {
+      assert.equal(receipt.caught, run.targetCatches, trace);
+      assert.equal(Object.values(receipt.deposited).reduce((a, b) => a + b, 0), receipt.caught, trace);
+    }
+    assert.equal(finalInventory !== null, servers.get(trace).snapshot === '1', trace);
+    if (finalInventory === null) continue;
+    const { fishing_rod: rod, ...accounted } = finalInventory;
+    assert.equal(rod, 1, trace);
+    for (const [item, count] of Object.entries(receipt?.deposited ?? {})) {
+      accounted[item] = (accounted[item] ?? 0) + count;
+    }
+    assert.deepEqual(accounted, run.pickups, trace);
+  }
+});

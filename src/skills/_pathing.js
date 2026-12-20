@@ -1183,11 +1183,7 @@ function targetForVerticalAction(bot, inspection, opts = {}) {
   if (inspection.action === 'canopy_descent' || inspection.action === 'stabilize_ground') {
     return findNearestStableStand(bot, inspection.current, opts);
   }
-  if (inspection.action === 'edge_stepback') {
-    const direction = normalizeDirection(opts.direction);
-    if (!direction) return null;
-    return findStepBackTarget(bot, inspection.current, direction, opts);
-  }
+  if (inspection.action === 'edge_stepback') return inspection.edge.target;
   return null;
 }
 
@@ -1294,7 +1290,8 @@ function inspectUnsafeEdge(bot, current, direction, opts = {}) {
     if (isStandPositionStable(bot, lower, { ...opts, direction: null })) return { unsafe: false };
   }
 
-  const target = findStepBackTarget(bot, current, direction, opts);
+  // A shaft may dig into solid terrain ahead, but it must be able to walk into a retreat.
+  const target = findStepBackTarget(bot, current, direction);
   return {
     unsafe: true,
     reason: `unsafe edge ahead toward ${direction.dx},${direction.dz}`,
@@ -1302,13 +1299,13 @@ function inspectUnsafeEdge(bot, current, direction, opts = {}) {
   };
 }
 
-function findStepBackTarget(bot, current, direction, opts = {}) {
+function findStepBackTarget(bot, current, direction) {
   const candidates = [
     { x: current.x - direction.dx, y: current.y, z: current.z - direction.dz },
     { x: current.x - direction.dz, y: current.y, z: current.z + direction.dx },
     { x: current.x + direction.dz, y: current.y, z: current.z - direction.dx },
   ];
-  return candidates.find((candidate) => isStandPositionStable(bot, candidate, { ...opts, direction: null })) || null;
+  return candidates.find((candidate) => isStandPositionStable(bot, candidate)) || null;
 }
 
 function isStandPositionStable(bot, stand, opts = {}) {

@@ -274,6 +274,84 @@ test('excavate_shaft stages away from an open first staircase step', async () =>
   ]);
 });
 
+const northLedge = ['0,64,0', '0,65,0', '0,63,-1', '0,62,-1', '0,61,-1'];
+const sideEntrance = [
+  ...northLedge,
+  '1,63,0', '1,64,0', '1,65,0', // One step down, already at the target depth.
+  '2,64,0', '2,65,0', // Clear entrance. The rear and left cells are solid.
+];
+
+test('a fresh ledge start finds a walkable entrance past the immediate step-back cells', async () => {
+  const bot = makeBot({ airBlocks: sideEntrance });
+
+  const result = await runExcavateShaft(bot, { targetY: 63, maxDepth: 1 }, ctx());
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.entryPosition, { x: 2, y: 64, z: 0 });
+  assert.deepEqual(bot.records.walks.map(key), ['2,64,0', '2,63,-1']);
+  assert.deepEqual(bot.records.dug, ['2,65,-1', '2,64,-1', '2,63,-1']);
+});
+
+test('a ledge with only a blocked retreat or an entrance across the gap fails before walking', async () => {
+  const bot = makeBot({
+    airBlocks: [...northLedge, '1,64,0', '2,64,-1', '2,65,-1'],
+  });
+
+  const result = await runExcavateShaft(bot, { targetY: 63, maxDepth: 1 }, ctx());
+
+  assert.equal(result.code, 'no_safe_shaft_start_within_radius');
+  assert.deepEqual(bot.records.walks, []);
+  assert.deepEqual(bot.records.dug, []);
+});
+
+test('a ledge approach rechecks the first stair support before digging', async () => {
+  const bot = makeBot({ airBlocks: sideEntrance });
+  const readBlock = bot.blockAt;
+  bot.blockAt = pos => bot.records.walks.length && key(pos) === '2,62,-1' ? null : readBlock(pos);
+
+  const result = await runExcavateShaft(bot, { targetY: 63, maxDepth: 1 }, ctx());
+
+  assert.equal(result.code, 'no_safe_shaft_start_within_radius');
+  assert.deepEqual(bot.records.walks.map(key), ['2,64,0']);
+  assert.deepEqual(bot.records.dug, []);
+});
+
+test('a failed ledge retreat does not trigger a search for another entrance', async () => {
+  const bot = makeBot({
+    airBlocks: [...sideEntrance, '0,64,1', '0,65,1'],
+  });
+  bot.pathfinder.goto = async goal => {
+    bot.records.walks.push(goal);
+    throw new Error('no path');
+  };
+
+  const result = await runExcavateShaft(bot, { targetY: 63, maxDepth: 1 }, ctx());
+
+  assert.match(result.reason, /no path/);
+  assert.deepEqual(bot.records.walks.map(key), ['0,64,1']);
+  assert.deepEqual(bot.records.dug, []);
+});
+
+test('an interrupted dig displaced to a ledge cannot start a different shaft', async () => {
+  const state = {};
+  const bot = makeBot({
+    preemptAtDig: 1,
+    position: new Vec3(4.5, 64, 0.5),
+    airBlocks: [...sideEntrance, '4,64,0', '4,65,0'],
+  });
+  const params = { targetY: 63, maxDepth: 1 };
+  const first = await runExcavateShaft(bot, params, ctx(undefined, state));
+  assert.equal(first.preempted, true);
+
+  bot.entity.position = new Vec3(0.5, 64, 0.5);
+  const result = await runExcavateShaft(bot, params, ctx(undefined, state));
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(state.escapeTrail, [{ x: 4, y: 64, z: 0 }]);
+  assert.deepEqual(bot.records.walks, []);
+  assert.deepEqual(bot.records.dug, []);
+});
+
 test('excavate_shaft stages to a lower natural entrance and digs from the new elevation', async () => {
   const bot = makeBot({
     blocks: {

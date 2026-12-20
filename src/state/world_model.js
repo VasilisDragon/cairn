@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { countItems } from './materials.js';
+import { toVec3 } from './positions.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -170,23 +171,19 @@ export function collectVisibleBlockSamples(bot, opts = {}) {
   const yMax = opts.yMax ?? 4;
   const step = opts.step ?? 1;
   const limit = opts.limit ?? 2000;
-  const origin = {
-    x: Math.floor(pos.x),
-    y: Math.floor(pos.y),
-    z: Math.floor(pos.z),
-  };
+  const origin = toVec3(pos).floored();
   const samples = [];
 
   for (let dx = -radius; dx <= radius; dx += step) {
     for (let dy = yMin; dy <= yMax; dy += step) {
       for (let dz = -radius; dz <= radius; dz += step) {
         if (samples.length >= limit) return samples;
-        const probe = { x: origin.x + dx, y: origin.y + dy, z: origin.z + dz };
+        const probe = origin.offset(dx, dy, dz);
         const block = bot.blockAt?.(probe);
         if (!block || !block.name || block.name === 'air' || block.name === 'cave_air' || block.name === 'void_air') continue;
         samples.push({
           name: block.name,
-          position: block.position ? vec(block.position) : probe,
+          position: vec(block.position ?? probe),
           biome: block.biome?.name || block.biome || null,
         });
       }

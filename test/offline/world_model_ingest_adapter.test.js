@@ -26,7 +26,8 @@ function makeBot({ blocks = {}, chunksReady = Promise.resolve() } = {}) {
     calls,
     blockAt(pos) {
       calls.push(pos);
-      return blocks[key(pos.x, pos.y, pos.z)] || block('air', pos.x, pos.y, pos.z);
+      const { x, y, z } = pos.floored();
+      return blocks[key(x, y, z)] || block('air', x, y, z);
     },
   };
 }
@@ -41,7 +42,7 @@ test('collectVisibleBlockSamples samples non-air blocks around bot position', ()
   const bot = makeBot({
     blocks: {
       [key(0, 64, 0)]: block('grass_block', 0, 64, 0),
-      [key(1, 64, 0)]: block('chest', 1, 64, 0),
+      [key(1, 64, 0)]: { name: 'chest' },
       [key(0, 65, 0)]: block('air', 0, 65, 0),
     },
   });
@@ -49,7 +50,7 @@ test('collectVisibleBlockSamples samples non-air blocks around bot position', ()
   const samples = collectVisibleBlockSamples(bot, { radius: 1, yMin: 0, yMax: 1 });
 
   assert.equal(samples.some((sample) => sample.name === 'grass_block'), true);
-  assert.equal(samples.some((sample) => sample.name === 'chest'), true);
+  assert.deepEqual(samples.find((sample) => sample.name === 'chest')?.position, { x: 1, y: 64, z: 0 });
   assert.equal(samples.some((sample) => sample.name === 'air'), false);
 });
 

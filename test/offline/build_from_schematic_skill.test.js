@@ -335,7 +335,8 @@ test('build_from_schematic dry-run reports blocked target positions', async () =
   const bot = makeBot({
     inventory: { items: () => [item('glass', 1)] },
     blockAt(position) {
-      return position.x === 0 && position.y === 64 && position.z === 0 ? { name: 'stone' } : { name: 'air' };
+      const { x, y, z } = position.floored();
+      return x === 0 && y === 64 && z === 0 ? { name: 'stone' } : { name: 'air' };
     },
   });
 

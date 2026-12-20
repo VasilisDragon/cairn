@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import mcDataLoader from 'minecraft-data';
+import { Vec3 } from 'vec3';
 
 import config from '../../src/config.js';
+import { PathfinderOwner } from '../../src/control/pathfinder.js';
+import { SkillExecutor } from '../../src/executor/queue.js';
 import { run as runGoto } from '../../src/skills/goto.js';
 import { posKey } from '../../src/skills/_pathing.js';
 
@@ -164,4 +167,78 @@ test('goto block excludes a target after repeated reactive preempts and tries an
   assert.equal(callState.currentTarget, null);
   assert.equal(callState.interruptsOnCurrent, 0);
   assert.equal(callState.excluded.has(posKey(badTarget)), true);
+});
+
+function makeCoordinateBot(onGoal) {
+  const { bot } = makeGotoHarness([]);
+  bot.pathfinderOwner = new PathfinderOwner(bot);
+  bot.pathfinder = {
+    setMovements() {},
+    setGoal(goal) { setImmediate(() => onGoal(bot, goal)); },
+    stop() {},
+  };
+  return bot;
+}
+
+test('queued coordinate travel retries after water rescue until it stops making progress', async (t) => {
+  const { resumeDebounceMs, maxInterruptionsPerTarget } = config.reactive;
+  t.after(() => Object.assign(config.reactive, { resumeDebounceMs, maxInterruptionsPerTarget }));
+  config.reactive.resumeDebounceMs = 0;
+  config.reactive.maxInterruptionsPerTarget = 2;
+
+  const interrupts = [
+    ['WATER_ESCAPE', pos(0, 64, 0)],
+    ['FLEEING', pos(0, 64, 0)],
+    ['WATER_ESCAPE', pos(2, 64, 0)], // closer after rescue, so the next attempt gets a fresh limit
+    ['WATER_ESCAPE', pos(2, 65, 0)],
+    ['WATER_ESCAPE', pos(2.1, 64, 0)],
+  ];
+  let goals = 0;
+  let reactive;
+  const bot = makeCoordinateBot((bot) => {
+    const event = interrupts[goals++];
+    if (!event) return bot.emit('goal_reached');
+    reactive = bot.pathfinderOwner.acquire('reactive', { reason: event[0] });
+    bot.entity.position = event[1];
+  });
+  const executor = new SkillExecutor(bot);
+  t.after(() => executor.dispose());
+  const owners = [];
+  executor.on('skill:preempted', () => {
+    owners.push(bot.pathfinderOwner.currentOwner());
+    reactive.release();
+  });
+  let failure;
+  executor.on('queue:failure', ({ result }) => { failure = result; });
+  executor.enqueue({ skill: 'goto', params: { x: 10, y: 64, z: 0 } });
+  await executor.runUntilDone();
+
+  assert.equal(goals, interrupts.length);
+  assert.deepEqual(owners, interrupts.map(() => 'reactive'));
+  assert.match(failure.reason, /water escape loop after 2 preempts.*10,64,0/);
+  assert.equal(bot.pathfinderOwner.currentOwner(), null);
+});
+
+test('water retries reset on a new target and a rescue onto the target counts as arrival', async () => {
+  const bot = makeCoordinateBot((bot) => {
+    bot.pathfinderOwner.acquire('reactive', { reason: 'WATER_ESCAPE' }).release();
+  });
+  const callState = {};
+  async function travel(y) {
+    const controller = new AbortController();
+    bot.pathfinderOwner.bindSkillSignal(controller);
+    return runGoto(bot, { x: -5, y, z: 0, range: 0.5 }, gotoCtx(controller.signal, callState));
+  }
+  for (const y of [60, 68]) {
+    for (let i = 0; i < config.reactive.maxInterruptionsPerTarget; i++) {
+      assert.equal((await travel(y)).preempted, true);
+    }
+  }
+  bot.entity.position = new Vec3(-4.5, 68, 0.5);
+  assert.equal((await travel(68)).ok, true);
+
+  // Close to the coordinates but standing in the next block to the west.
+  bot.entity.position = new Vec3(-5.01, 68, 0);
+  assert.equal((await travel(68)).preempted, true);
+  assert.equal((await travel(68)).preempted, true);
 });

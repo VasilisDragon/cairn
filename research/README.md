@@ -1,20 +1,39 @@
-# The bot made the pickaxe. Why did it give up?
+# Cairn research and run data
 
-A quick thank-you to the folks behind [HimahimaAgent](https://github.com/koebiko/HimahimaAgent-release).
-I had no idea anyone had built on Cairn for a Minecraft AI competition.
-Finding your entry made my day and got me digging through the results I'd
-left on my computer. I hope these save the next person a few evenings of
-watching a bot get stuck in the same spot.
+The bot made an iron pickaxe. Why did it give up? [Start with two forest
+runs](#start-with-these-two-runs) and compare what the server recorded
+with what the controller decided. You can follow the evidence in the
+CSVs without installing Minecraft or calling a model.
 
-If you're comparing raw actions with higher-level skills, start with
-[what the old runs can tell you](comparing-skills.md). For an example of
-a pickup that looked successful for the wrong reason, see the separate
-[Fabric experiment](owned-drop/README.md).
+## Choose a question
 
-I also [checked the setup for 840 navigation attempts](navigation/README.md).
-For 190 of the 400 attempts with start logs, the controller saw the player
-more than 20 blocks from the requested area. Every one of those attempts
-failed. The notes separate those cases from the repeated route tests.
+| Question | What you can check |
+| --- | --- |
+| Which iron pickaxe runs counted? | [Follow all 28 attempts](../reports/overnight-phase2/iron-tier-reliability.md#follow-all-28-attempts) and see why five successes qualified. |
+| Did a valid reply get the bot unstuck? | Join [857 requests](mineflayer/advisor-calls.csv) to [mission outcomes](#did-the-next-accepted-reply-get-the-bot-unstuck). Compare [five advisor decisions](../reports/README.md#advisor-calibration). |
+| Did the bot start in the right place? | Of [840 navigation attempts](navigation/README.md), 400 had start logs. All 190 starts over 20 blocks off target failed. See also [which shaft trials count](navigation/README.md#which-shaft-trials-count). |
+| Where did the Fabric missions stop? | Compare [30 fresh-world attempts](fabric/README.md) with [17 controlled workstation cases](fabric/README.md#seventeen-controlled-workstation-cases). |
+| Did the bot pick up the right log? | Follow a [tracked drop](owned-drop/README.md) and [a detour the bot abandoned](route-commitment/README.md). Both studies include synthetic Java examples. |
+| Can the bot trust a late suggestion? | Try [two reply timings](strategy/README.md#try-both-timings) or [record a disagreement](strategy/README.md#passive-comparison) without changing the plan. |
+| How did eight eyes become sixteen? | [Score six saved replies](strategy/README.md#six-case-strategy-replay) under the original and corrected inventory rules. |
+| What should a skill remember? | Examine [six cases for comparing actions with skills](comparing-skills.md) and [what survives an interruption](state-machines.md). |
+
+## Check the examples locally
+
+From the repository root, use Node.js 22 or newer.
+
+```sh
+npm ci
+npm run test:research
+```
+
+The offline checks use the published files. The Python examples below
+recompute counts from recorded observations. The strategy replay scores
+saved model replies to synthetic inputs. The timing, passive comparison
+and [shaft physics](navigation/README.md#when-ground-contact-fools-a-shaft-descent)
+examples simulate conditions you can vary. The two Java examples have
+separate JDK 21 instructions. See [the report guide](../reports/README.md)
+for the limits of reproducing older runs.
 
 ## Start with these two runs
 
@@ -230,3 +249,11 @@ raw prompts and model replies. The timelines support event analysis, but
 don't contain enough information to replay a world.
 
 For ideas about what to test next, see [What survives an interruption?](state-machines.md).
+
+## Thanks
+
+A quick thank-you to the folks behind [HimahimaAgent](https://github.com/koebiko/HimahimaAgent-release).
+I had no idea anyone had built on Cairn for a Minecraft AI competition.
+Finding your entry made my day and got me digging through the results I'd
+left on my computer. I hope these save the next person a few evenings of
+watching a bot get stuck in the same spot.

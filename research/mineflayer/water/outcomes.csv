@@ -1,0 +1,14 @@
+trace,layout,elapsed_ms,wrapper_ok,fixture_ok,failure,escape_checks,dry_checks,dry_x,dry_y,dry_z,final_dry,final_sample,returned_normal,min_health,tracking,null_targets,target_stalls,fallback_swims,surface_stalls,surface_hold_ticks
+T166,no_visible_shore,65576,false,false,timed out waiting for fallback swim then WATER_ESCAPE -> NORMAL,60,0,,,,false,cleanup,false,20,59,59,0,58,,0
+T167,no_visible_shore,12393,true,true,,8,1,9,1,2,true,arena,true,20,5,2,0,2,,0
+T168,stalled_target,50054,false,false,timed out waiting for stalled water target relock then WATER_ESCAPE -> NORMAL,45,42,1,1,0,false,cleanup,true,20,1,0,0,,,0
+T169,stalled_target,50130,false,false,timed out waiting for stalled water target relock then WATER_ESCAPE -> NORMAL,45,0,,,,false,cleanup,false,20,43,33,4,,,0
+T170,stalled_target,50221,false,false,timed out waiting for stalled water target relock then WATER_ESCAPE -> NORMAL,45,0,,,,false,cleanup,false,20,44,41,1,41,,0
+T171,stalled_target,12699,false,false,expected water_escape.fallback-swim after stalled target relock found no dry target,8,1,-3,1,0,true,arena,true,20,5,0,1,0,,0
+T172,stalled_target,12888,true,true,,8,1,-3,1,0,true,arena,true,20,5,0,1,0,,0
+T173,stalled_target,13367,true,true,,9,1,-3,1,0,true,arena,true,20,6,0,1,0,,0
+T174,surface_float,12410,false,false,expected surface-water-stall within 7000ms,0,0,,,,false,cleanup,false,,8,0,0,0,0,23
+T175,surface_float,12974,true,true,,4,1,4,1,0,true,arena,true,20,7,0,0,0,1,15
+T176,surface_float,11457,true,true,,3,1,3,1,0,true,arena,true,20,5,0,0,0,1,12
+T177,vegetated_shore,6793,true,true,,2,1,2,1,0,true,arena,true,20,1,0,0,,,0
+T178,vegetated_shore,9594,true,true,,5,1,2,1,0,true,arena,true,20,2,0,0,,,0

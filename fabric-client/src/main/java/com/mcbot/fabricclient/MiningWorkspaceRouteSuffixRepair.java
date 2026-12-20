@@ -1,5 +1,7 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -10,12 +12,27 @@ final class MiningWorkspaceRouteSuffixRepair {
     private MiningWorkspaceRouteSuffixRepair() {
     }
 
+    static TrailRepairPlanner.Result plan(
+        LocalEgressPerception perception,
+        List<VoxelCell> route,
+        int invalidIndex
+    ) {
+        // Mining needs a complete lava check around the support, feet and head.
+        // The library calls this predicate at each of those three heights.
+        return TrailRepairPlanner.rejoin(perception, route, invalidIndex, block ->
+            !perception.inBounds(block.x() - 1, block.y(), block.z())
+                || !perception.inBounds(block.x() + 1, block.y(), block.z())
+                || !perception.inBounds(block.x(), block.y(), block.z() - 1)
+                || !perception.inBounds(block.x(), block.y(), block.z() + 1)
+        );
+    }
+
     static Result apply(
         MiningWorkspaceStore store,
         MiningWorkspaceTransaction transaction,
         MiningWorkspaceStore.Workspace workspace,
         MiningWorkspaceTraversalController.RouteSnapshot snapshot,
-        MiningWorkspaceRouteSuffixPlanner.Result plan
+        TrailRepairPlanner.Result plan
     ) {
         if (store == null || transaction == null || workspace == null || snapshot == null) {
             return rejected("stale_transaction", plan);
@@ -125,7 +142,7 @@ final class MiningWorkspaceRouteSuffixRepair {
 
     private static Result rejected(
         String reason,
-        MiningWorkspaceRouteSuffixPlanner.Result plan
+        TrailRepairPlanner.Result plan
     ) {
         return new Result(
             false,

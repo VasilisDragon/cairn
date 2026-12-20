@@ -674,7 +674,7 @@ class SurfaceReturnIntegrationSourceTest {
         assertTrue(repair.contains("feet.equals(snapshot.stableFeet())"));
         assertTrue(repair.contains("isSafeMissionSurfaceReturnCell(client, feet)"));
         assertTrue(repair.contains("run.routeSuffixRepairAttempted = true"));
-        assertTrue(repair.contains("SurfaceReturnRouteSuffixPlanner.plan("));
+        assertTrue(repair.contains("TrailRepairPlanner.rejoin("));
         assertTrue(repair.contains("SurfaceReturnRouteSuffixRepair.apply("));
         assertTrue(repair.contains("handoffMissionSurfaceReturnAfterSuffixRejection("));
         assertTrue(repair.contains("InputState.stop()"));

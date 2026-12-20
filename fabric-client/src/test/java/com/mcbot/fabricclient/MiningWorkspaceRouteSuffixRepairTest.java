@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -15,17 +16,7 @@ class MiningWorkspaceRouteSuffixRepairTest {
         MiningWorkspaceTraversalController controller = fixture.transaction().traversal();
         MiningWorkspaceTraversalController.RouteSnapshot before = controller.routeSnapshot();
         long trailRevisionBefore = fixture.store().trailRevision();
-        MiningWorkspaceRouteSuffixPlanner.Result plan = plan(
-            List.of(
-                cell(5, 0),
-                cell(5, 1),
-                cell(4, 1),
-                cell(3, 1),
-                cell(3, 0)
-            ),
-            2,
-            1
-        );
+        TrailRepairPlanner.Result plan = plan(before);
         assertTrue(fixture.transaction().claimRouteSuffixRepair(
             MiningWorkspaceTraversalController.Mode.RETURN
         ));
@@ -95,11 +86,7 @@ class MiningWorkspaceRouteSuffixRepairTest {
                 fixture.transaction(),
                 fixture.workspace(),
                 snapshot,
-                plan(
-                    List.of(cell(5, 0), cell(5, 1), cell(4, 1), cell(3, 1), cell(3, 0)),
-                    2,
-                    1
-                )
+                plan(snapshot)
             );
 
         assertFalse(stale.repaired());
@@ -119,25 +106,25 @@ class MiningWorkspaceRouteSuffixRepairTest {
         ));
         List<VoxelCell> trailBefore = fixture.store().trail();
 
+        var world = new SurfaceReturnTrailGapPlannerTest.TestWorld(-1, 6, 60, 67, -1, 1);
+        world.floor(0, 5, 0, 0, 63);
+        world.removeSupport(4, 63, 0);
+        var blocked = MiningWorkspaceRouteSuffixRepair.plan(world, snapshot.route(), snapshot.waypointIndex());
+        assertFalse(blocked.found());
+        assertTrue(blocked.expandedCells() > 0);
+
         MiningWorkspaceRouteSuffixRepair.Result result =
             MiningWorkspaceRouteSuffixRepair.apply(
                 fixture.store(),
                 fixture.transaction(),
                 fixture.workspace(),
                 snapshot,
-                new MiningWorkspaceRouteSuffixPlanner.Result(
-                    List.of(),
-                    null,
-                    -1,
-                    0,
-                    "no_safe_connector",
-                    17
-                )
+                blocked
             );
 
         assertFalse(result.repaired());
         assertEquals("no_safe_connector", result.reason());
-        assertEquals(17, result.expandedCells());
+        assertEquals(blocked.expandedCells(), result.expandedCells());
         assertEquals(trailBefore, fixture.store().trail());
         assertEquals(snapshot, fixture.transaction().traversal().routeSnapshot());
     }
@@ -177,19 +164,17 @@ class MiningWorkspaceRouteSuffixRepairTest {
         return new Fixture(store, workspace, transaction);
     }
 
-    private static MiningWorkspaceRouteSuffixPlanner.Result plan(
-        List<VoxelCell> connector,
-        int rejoinIndex,
-        int skippedCells
-    ) {
-        return new MiningWorkspaceRouteSuffixPlanner.Result(
-            connector,
-            connector.get(connector.size() - 1),
-            rejoinIndex,
-            skippedCells,
-            "",
-            9
+    private static TrailRepairPlanner.Result plan(MiningWorkspaceTraversalController.RouteSnapshot snapshot) {
+        var world = new SurfaceReturnTrailGapPlannerTest.TestWorld(-1, 6, 60, 67, -1, 2);
+        world.floor(0, 5, 0, 0, 63);
+        world.removeSupport(4, 63, 0);
+        world.floor(3, 5, 1, 1, 63);
+        var plan = MiningWorkspaceRouteSuffixRepair.plan(world, snapshot.route(), snapshot.waypointIndex());
+        assertEquals(
+            List.of(cell(5, 0), cell(5, 1), cell(4, 1), cell(3, 1), cell(3, 0)),
+            plan.connector()
         );
+        return plan;
     }
 
     private static VoxelCell cell(int x, int z) {

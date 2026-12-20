@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.Arrays;
 import java.util.List;
@@ -287,19 +288,14 @@ class MiningWorkspaceStoreTest {
         MiningWorkspaceStore.Workspace workspace = store.workspace();
         VoxelCell frontier = store.frontier();
 
+        var world = new SurfaceReturnTrailGapPlannerTest.TestWorld(0, 4, 60, 68, -1, 2);
+        world.floor(1, 2, 0, 0, 63);
+        world.floor(2, 3, 1, 1, 64);
+        var gap = TrailRepairPlanner.fillGap(world, frontier, new VoxelCell(3, 65, 1), store.trail());
+        assertTrue(gap.found(), gap.failureReason());
         assertEquals(
             MiningWorkspaceStore.ConnectorAppendResult.RECONCILED,
-            store.appendConnector(
-                revision,
-                workspace,
-                frontier,
-                List.of(
-                    frontier,
-                    new VoxelCell(2, 64, 0),
-                    new VoxelCell(2, 65, 1),
-                    new VoxelCell(3, 65, 1)
-                )
-            )
+            store.appendConnector(revision, workspace, frontier, gap.connector())
         );
         assertEquals(new VoxelCell(3, 65, 1), store.frontier());
         assertEquals(List.of(

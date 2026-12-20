@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.Locale;
 import net.minecraft.world.BlockView;
@@ -98,11 +99,11 @@ final class MiningWorkspaceBreadcrumbGapReconciler {
             world,
             frontier,
             current,
-            MiningWorkspaceBreadcrumbGapPlanner.MAX_HORIZONTAL_MANHATTAN,
-            MiningWorkspaceBreadcrumbGapPlanner.MAX_VERTICAL_DIFFERENCE
+            TrailRepairPlanner.MAX_HORIZONTAL_MANHATTAN,
+            TrailRepairPlanner.MAX_VERTICAL_DIFFERENCE
         );
-        MiningWorkspaceBreadcrumbGapPlanner.Result plan =
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+        TrailRepairPlanner.Result plan =
+            TrailRepairPlanner.fillGap(
                 perception,
                 frontier,
                 current,

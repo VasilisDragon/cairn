@@ -291,11 +291,19 @@ node --test --test-name-pattern="a perfect planner drives the sim" brain/mission
 The [simulation](brain/mission-sim.js) models inventory changes. It skips
 physical movement, terrain and interaction timing.
 
-The Fabric client uses [voxel-pathfinding 0.3.0](https://github.com/VasilisDragon/voxel-pathfinding/releases/tag/v0.3.0).
+The Fabric client uses [voxel-pathfinding 0.4.0](https://github.com/VasilisDragon/voxel-pathfinding/releases/tag/v0.4.0).
 Gradle downloads the pinned JAR, checks its SHA-256 and bundles it in the mod.
-The Java 21 examples show how to [route around a low ceiling](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/examples/FindPath.java)
-and [find a shore with a way out](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/examples/FindShore.java).
+The Java 21 examples show how to [route around a low ceiling](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.4.0/examples/FindPath.java)
+and [find a shore with a way out](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.4.0/examples/FindShore.java).
 Cairn still reads the world, manages air, drives movement and confirms arrival.
+
+For mining and surface returns, [TrailRepairPlanner](https://github.com/VasilisDragon/voxel-pathfinding/tree/v0.4.0#repair-a-trail-you-need-to-walk-back)
+fills gaps in a recorded trail and finds a way around a blocked waypoint.
+Each step must work in both directions. Mining detours require known neighboring
+columns. Surface detours protect workstations. Cairn checks the route revision
+before saving a detour and keeps the original deadline. Try the
+[side walkway example](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.4.0/examples/RepairTrail.java)
+without launching Minecraft.
 
 The mission brain uses [opportunity-route-planner 0.1.0](https://github.com/VasilisDragon/opportunity-route-planner/releases/tag/v0.1.0)
 to decide whether a detour is worth taking. By default a route must save at
@@ -320,7 +328,7 @@ need the Gradle dependencies available locally or a connection to fetch them.
   ask whether a player can reach a dropped item by walking, stepping or dropping.
   One route ends below the player's starting height. The other has no reachable
   pickup cell. Follow the search from [world observations](src/main/java/com/mcbot/fabricclient/WorldVoxelPerception.java)
-  to [A*](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.3.0/src/main/java/io/github/vasilisdragon/voxel/VoxelAStar.java). The path
+  to [A*](https://github.com/VasilisDragon/voxel-pathfinding/blob/v0.4.0/src/main/java/io/github/vasilisdragon/voxel/VoxelAStar.java). The path
   overlay draws the route at one height, so use the recorded
   coordinates to inspect vertical changes.
 * **Camera, movement and interaction.** The controllers decide where to look,

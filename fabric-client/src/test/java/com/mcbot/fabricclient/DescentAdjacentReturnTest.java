@@ -2,6 +2,7 @@ package com.mcbot.fabricclient;
 
 import static org.junit.jupiter.api.Assertions.*;
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import java.util.ArrayList;
@@ -127,8 +128,8 @@ class DescentAdjacentReturnTest {
     }
     private static DescentRejoinPolicy.Plan worldPlan(World world) {
         return DescentRejoinPolicy.plan(DescentRejoinPolicy.Trail.inactive(),REACHED,ACTUAL,TARGET,
-            c -> SurfaceReturnTrailGapPlanner.safeCell(world,c),
-            (a,b) -> SurfaceReturnTrailGapPlanner.reversibleStep(world,a,b));
+            c -> TrailRepairPlanner.safeCell(world,c),
+            (a,b) -> TrailRepairPlanner.reversibleStep(world,a,b));
     }
     @Test void usesExistingWorldPredicatesForSafeLevelReturn() { assertTrue(worldPlan(new World()).accepted()); }
     @Test void blockedCellsRejectWithoutMutation() {
@@ -144,7 +145,7 @@ class DescentAdjacentReturnTest {
         var world = new World(); var route = worldPlan(world).route();
         assertEquals(List.of(ACTUAL,TARGET),route);
         world.blocked.add(TARGET);
-        assertFalse(DescentRejoinPolicy.validRoute(route,c -> SurfaceReturnTrailGapPlanner.safeCell(world,c),
-            (a,b) -> SurfaceReturnTrailGapPlanner.reversibleStep(world,a,b)));
+        assertFalse(DescentRejoinPolicy.validRoute(route,c -> TrailRepairPlanner.safeCell(world,c),
+            (a,b) -> TrailRepairPlanner.reversibleStep(world,a,b)));
     }
 }

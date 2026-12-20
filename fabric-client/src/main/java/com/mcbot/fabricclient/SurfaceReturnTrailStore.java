@@ -1,6 +1,7 @@
 package com.mcbot.fabricclient;
 
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -128,7 +129,7 @@ final class SurfaceReturnTrailStore {
         }
         if (
             !grounded
-                || !SurfaceReturnTrailGapPlanner.safeCell(perception, requestedAnchor)
+                || !TrailRepairPlanner.safeCell(perception, requestedAnchor)
         ) {
             return StartResult.INVALID_ANCHOR;
         }
@@ -177,7 +178,7 @@ final class SurfaceReturnTrailStore {
         }
         VoxelCell frontier = frontier();
         if (feet.equals(frontier)) {
-            if (!SurfaceReturnTrailGapPlanner.safeCell(perception, feet)) {
+            if (!TrailRepairPlanner.safeCell(perception, feet)) {
                 return AppendResult.REJECTED_UNSAFE;
             }
             if (suffixState == SuffixState.GAP_REJECTED) {
@@ -195,7 +196,7 @@ final class SurfaceReturnTrailStore {
         }
         int existing = trail.indexOf(feet);
         if (existing >= 0) {
-            if (!SurfaceReturnTrailGapPlanner.safeCell(perception, feet)) {
+            if (!TrailRepairPlanner.safeCell(perception, feet)) {
                 return AppendResult.REJECTED_UNSAFE;
             }
             trail.subList(existing + 1, trail.size()).clear();
@@ -206,10 +207,10 @@ final class SurfaceReturnTrailStore {
         if (sameColumn(frontier, feet)) {
             return AppendResult.IGNORED_TRANSIENT;
         }
-        if (!SurfaceReturnTrailGapPlanner.safeCell(perception, feet)) {
+        if (!TrailRepairPlanner.safeCell(perception, feet)) {
             return AppendResult.REJECTED_UNSAFE;
         }
-        if (!SurfaceReturnTrailGapPlanner.reversibleStep(perception, frontier, feet)) {
+        if (!TrailRepairPlanner.reversibleStep(perception, frontier, feet)) {
             return AppendResult.REJECTED_DISCONNECTED;
         }
         if (trail.size() >= MAX_TRAIL_CELLS || suffixState == SuffixState.SATURATED) {
@@ -246,14 +247,14 @@ final class SurfaceReturnTrailStore {
         boolean truncated = false;
         for (int index = 0; index < segment.size(); index++) {
             VoxelCell cell = segment.get(index);
-            if (cell == null || !SurfaceReturnTrailGapPlanner.safeCell(perception, cell)) {
+            if (cell == null || !TrailRepairPlanner.safeCell(perception, cell)) {
                 return SegmentResult.INVALID_SEGMENT;
             }
             if (index == 0) {
                 continue;
             }
             VoxelCell previous = candidate.get(candidate.size() - 1);
-            if (!SurfaceReturnTrailGapPlanner.reversibleStep(perception, previous, cell)) {
+            if (!TrailRepairPlanner.reversibleStep(perception, previous, cell)) {
                 if (isValidatedMultiBlockFallSuffix(previous, cell)) {
                     return commitCompletedSegmentCandidate(candidate, truncated, true);
                 }
@@ -337,8 +338,8 @@ final class SurfaceReturnTrailStore {
         while (accepted < segment.size()) {
             VoxelCell cell = segment.get(accepted);
             if (cell == null
-                || !SurfaceReturnTrailGapPlanner.safeCell(perception, cell)
-                || !SurfaceReturnTrailGapPlanner.reversibleStep(perception, previous, cell)) {
+                || !TrailRepairPlanner.safeCell(perception, cell)
+                || !TrailRepairPlanner.reversibleStep(perception, previous, cell)) {
                 break;
             }
             previous = cell;
@@ -376,7 +377,7 @@ final class SurfaceReturnTrailStore {
         if (
             current == null
                 || !grounded
-                || !SurfaceReturnTrailGapPlanner.safeCell(perception, current)
+                || !TrailRepairPlanner.safeCell(perception, current)
         ) {
             return GapReconcileResult.failure(
                 GapStatus.IGNORED_TRANSIENT,
@@ -401,7 +402,7 @@ final class SurfaceReturnTrailStore {
         }
         gapKeys.add(key);
 
-        SurfaceReturnTrailGapPlanner.Result planned = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result planned = TrailRepairPlanner.fillGap(
             perception,
             expectedFrontier,
             current,
@@ -469,7 +470,7 @@ final class SurfaceReturnTrailStore {
         if (
             connector == null
                 || connector.size() < 2
-                || connector.size() > SurfaceReturnTrailGapPlanner.MAX_ROUTE_CELLS
+                || connector.size() > TrailRepairPlanner.MAX_CONNECTOR_CELLS
                 || expectedFrontier == null
                 || !expectedFrontier.equals(connector.get(0))
         ) {
@@ -479,8 +480,8 @@ final class SurfaceReturnTrailStore {
             VoxelCell cell = connector.get(index);
             if (
                 cell == null
-                    || !SurfaceReturnTrailGapPlanner.safeCell(perception, cell)
-                    || (index > 0 && !SurfaceReturnTrailGapPlanner.reversibleStep(
+                    || !TrailRepairPlanner.safeCell(perception, cell)
+                    || (index > 0 && !TrailRepairPlanner.reversibleStep(
                         perception,
                         connector.get(index - 1),
                         cell
@@ -714,7 +715,7 @@ final class SurfaceReturnTrailStore {
         if (!anchor.equals(feet)) {
             return FinishResult.NOT_AT_ANCHOR;
         }
-        if (!grounded || !SurfaceReturnTrailGapPlanner.safeCell(perception, feet)) {
+        if (!grounded || !TrailRepairPlanner.safeCell(perception, feet)) {
             return FinishResult.INVALID_STANCE;
         }
         clearSessionContents();

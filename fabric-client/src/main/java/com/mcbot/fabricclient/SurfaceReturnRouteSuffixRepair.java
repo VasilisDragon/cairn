@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,7 +26,7 @@ final class SurfaceReturnRouteSuffixRepair {
         VoxelCell expectedAnchor,
         List<VoxelCell> expectedCanonicalTrail,
         ReturnStaircaseTraversalController.RouteSnapshot snapshot,
-        SurfaceReturnRouteSuffixPlanner.Result plan
+        TrailRepairPlanner.Result plan
     ) {
         if (store == null
             || traversal == null
@@ -125,7 +126,7 @@ final class SurfaceReturnRouteSuffixRepair {
 
     private static Result rejected(
         String reason,
-        SurfaceReturnRouteSuffixPlanner.Result plan
+        TrailRepairPlanner.Result plan
     ) {
         return rejected(reason, "NOT_ATTEMPTED", plan);
     }
@@ -133,7 +134,7 @@ final class SurfaceReturnRouteSuffixRepair {
     private static Result rejected(
         String reason,
         String storeResult,
-        SurfaceReturnRouteSuffixPlanner.Result plan
+        TrailRepairPlanner.Result plan
     ) {
         return new Result(
             false,

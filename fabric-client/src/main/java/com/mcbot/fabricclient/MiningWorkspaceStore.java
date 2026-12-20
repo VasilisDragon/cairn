@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -155,7 +156,7 @@ final class MiningWorkspaceStore {
         if (
             connector == null
                 || connector.size() < 2
-                || connector.size() > 8
+                || connector.size() > TrailRepairPlanner.MAX_CONNECTOR_CELLS
                 || expectedFrontier == null
                 || !expectedFrontier.equals(connector.get(0))
         ) {

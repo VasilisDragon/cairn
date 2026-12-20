@@ -422,10 +422,11 @@ final class MiningWorkspaceTransaction {
             || "place_furnace".equals(action);
     }
 
+    // Iron recovery must restore its saved frontier before checking the horizontal target.
     static boolean resumeAction(String action, String reason) {
-        return "mine_nearby_iron".equals(action)
-            || "mine_nearby_coal".equals(action)
-            || ("descend_staircase".equals(action) && "mission:MINE_IRON_RECOVERY".equals(reason));
+        return ("mine_nearby_iron".equals(action)
+                && !"mission:MINE_IRON_RECOVERY".equals(reason))
+            || "mine_nearby_coal".equals(action);
     }
 
     static boolean residentAction(String action, String reason) {

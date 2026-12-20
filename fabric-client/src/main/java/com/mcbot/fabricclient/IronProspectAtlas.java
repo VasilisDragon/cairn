@@ -2,6 +2,7 @@ package com.mcbot.fabricclient;
 
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -19,6 +20,13 @@ import java.util.Set;
  * block or a verified grounded two-high stance.</p>
  */
 final class IronProspectAtlas {
+    enum ContextCompatibility {
+        COMPATIBLE,
+        UNINITIALIZED,
+        CONTEXT_CHANGED,
+        POSITION_DISCONTINUITY
+    }
+
     /** Compatibility name retained for existing diagnostics and constructor call sites. */
     static final int DEFAULT_COLUMN_LIMIT = 16_384;
     static final int DEFAULT_INSPECTED_CELL_LIMIT = DEFAULT_COLUMN_LIMIT;
@@ -131,6 +139,12 @@ final class IronProspectAtlas {
         }
     }
 
+    /** Only workspace egress can take a detour between the spacing-three endpoints. */
+    enum ConnectorKind {
+        CANONICAL,
+        WORKSPACE_EGRESS
+    }
+
     enum PlanRegistrationResult {
         REGISTERED,
         ALREADY_REGISTERED,
@@ -176,7 +190,7 @@ final class IronProspectAtlas {
     private final Set<InspectedCell> inspected = new LinkedHashSet<>();
     private final Map<PlaneRegion, Integer> regionStarts = new HashMap<>();
     private final Set<LaneSignature> laneSignatures = new LinkedHashSet<>();
-    private final Set<ConnectorSignature> connectorSignatures = new LinkedHashSet<>();
+    private final Map<ConnectorSignature, ConnectorKind> connectorKinds = new HashMap<>();
     private final Set<String> exhaustedHeadings = new HashSet<>();
     private long worldToken = Long.MIN_VALUE;
     private String dimension = "";
@@ -232,22 +246,39 @@ final class IronProspectAtlas {
     }
 
     boolean observeContext(long nextWorldToken, String nextDimension, int x, int y, int z) {
-        String normalizedDimension = nextDimension == null ? "" : nextDimension;
-        boolean changed = worldToken != Long.MIN_VALUE
-            && (worldToken != nextWorldToken || !dimension.equals(normalizedDimension));
-        boolean discontinuity = lastPosition != null
-            && Math.sqrt(
-                square(x - lastPosition.x())
-                    + square(y - lastPosition.y())
-                    + square(z - lastPosition.z())
-            ) > 64.0D;
-        if (changed || discontinuity) {
+        ContextCompatibility context = recoveryContextCompatibility(nextWorldToken, nextDimension, x, y, z);
+        boolean reset = context == ContextCompatibility.CONTEXT_CHANGED
+            || context == ContextCompatibility.POSITION_DISCONTINUITY;
+        if (reset) {
             resetAll();
         }
         worldToken = nextWorldToken;
-        dimension = normalizedDimension;
+        dimension = nextDimension == null ? "" : nextDimension;
         lastPosition = new VoxelCell(x, y, z);
-        return changed || discontinuity;
+        return reset;
+    }
+
+    /** Check a recovery request without resetting the current epoch or replenishing its budget. */
+    ContextCompatibility recoveryContextCompatibility(
+        long nextWorldToken,
+        String nextDimension,
+        int x,
+        int y,
+        int z
+    ) {
+        if (worldToken == Long.MIN_VALUE || lastPosition == null) {
+            return ContextCompatibility.UNINITIALIZED;
+        }
+        String normalizedDimension = nextDimension == null ? "" : nextDimension;
+        if (worldToken != nextWorldToken || !dimension.equals(normalizedDimension)) {
+            return ContextCompatibility.CONTEXT_CHANGED;
+        }
+        double distanceSquared = square(x - lastPosition.x())
+            + square(y - lastPosition.y())
+            + square(z - lastPosition.z());
+        return distanceSquared > 64.0D * 64.0D
+            ? ContextCompatibility.POSITION_DISCONTINUITY
+            : ContextCompatibility.COMPATIBLE;
     }
 
     int beginEpoch() {
@@ -384,14 +415,14 @@ final class IronProspectAtlas {
         if (signature == null) {
             return false;
         }
-        if (connectorSignatures.contains(signature)) {
+        if (connectorKinds.containsKey(signature)) {
             return true;
         }
-        if (saturated || connectorSignatures.size() >= connectorSignatureLimit) {
+        if (saturated || connectorKinds.size() >= connectorSignatureLimit) {
             saturated = true;
             return false;
         }
-        connectorSignatures.add(signature);
+        connectorKinds.put(signature, ConnectorKind.CANONICAL);
         return true;
     }
 
@@ -405,17 +436,38 @@ final class IronProspectAtlas {
         List<VoxelCell> connector,
         List<VoxelCell> lane
     ) {
+        return registerPlan(
+            laneSignature,
+            connectorSignature,
+            ConnectorKind.CANONICAL,
+            connector,
+            lane
+        );
+    }
+
+    /**
+     * Atomically registers a lane package whose connector has an explicit structural kind.
+     * Rejections occur before any region, signature, or kind metadata is mutated.
+     */
+    PlanRegistrationResult registerPlan(
+        LaneSignature laneSignature,
+        ConnectorSignature connectorSignature,
+        ConnectorKind connectorKind,
+        List<VoxelCell> connector,
+        List<VoxelCell> lane
+    ) {
         if (saturated) {
             return PlanRegistrationResult.SATURATED;
         }
         if (!validLaneRoute(laneSignature, lane)
-            || !validConnectorRoute(laneSignature, connectorSignature, connector)) {
+            || !validConnectorRoute(laneSignature, connectorSignature, connectorKind, connector)
+            || (connector != null && !Collections.disjoint(connector, lane))) {
             return PlanRegistrationResult.INVALID_PLAN;
         }
         if (laneSignatures.contains(laneSignature)) {
             return PlanRegistrationResult.ALREADY_REGISTERED;
         }
-        if (connectorSignature != null && connectorSignatures.contains(connectorSignature)) {
+        if (connectorSignature != null && connectorKinds.containsKey(connectorSignature)) {
             return PlanRegistrationResult.INVALID_PLAN;
         }
 
@@ -427,16 +479,16 @@ final class IronProspectAtlas {
         );
         long newRegions = touchedRegions.stream().filter(region -> !regionStarts.containsKey(region)).count();
         boolean overCapacity = laneSignatures.size() + 1 > laneSignatureLimit
-            || (connectorSignature != null && connectorSignatures.size() + 1 > connectorSignatureLimit)
+            || (connectorSignature != null && connectorKinds.size() + 1 > connectorSignatureLimit)
             || regionStarts.size() + newRegions > regionLimit;
         if (overCapacity) {
-            saturated = true;
+            // A shorter route may still fit. Leave the saturation latch untouched.
             return PlanRegistrationResult.SATURATED;
         }
 
         laneSignatures.add(laneSignature);
         if (connectorSignature != null) {
-            connectorSignatures.add(connectorSignature);
+            connectorKinds.put(connectorSignature, connectorKind);
         }
         for (PlaneRegion region : touchedRegions) {
             regionStarts.put(region, regionStarts.getOrDefault(region, 0) + 1);
@@ -457,7 +509,11 @@ final class IronProspectAtlas {
     }
 
     Set<ConnectorSignature> connectorSignatures() {
-        return Set.copyOf(connectorSignatures);
+        return Set.copyOf(connectorKinds.keySet());
+    }
+
+    ConnectorKind connectorKind(ConnectorSignature signature) {
+        return signature == null ? null : connectorKinds.get(signature);
     }
 
     boolean saturated() {
@@ -502,6 +558,10 @@ final class IronProspectAtlas {
         return epochActiveMs;
     }
 
+    boolean epochActive() {
+        return epochActive;
+    }
+
     /** Compatibility diagnostic: now reports exact inspected-cell count. */
     int rememberedColumns() {
         return inspected.size();
@@ -524,7 +584,7 @@ final class IronProspectAtlas {
     }
 
     int connectorCount() {
-        return connectorSignatures.size();
+        return connectorKinds.size();
     }
 
     boolean consumeSaturationEvent() {
@@ -624,13 +684,20 @@ final class IronProspectAtlas {
     private static boolean validConnectorRoute(
         LaneSignature laneSignature,
         ConnectorSignature signature,
+        ConnectorKind connectorKind,
         List<VoxelCell> connector
     ) {
         List<VoxelCell> cells = connector == null ? List.of() : connector;
         if (signature == null) {
-            return cells.isEmpty();
+            return cells.isEmpty() && connectorKind == ConnectorKind.CANONICAL;
         }
-        if (cells.size() != CANONICAL_CONNECTOR_CELLS) {
+        if (connectorKind == null) {
+            return false;
+        }
+        int maxEdges = connectorKind == ConnectorKind.CANONICAL
+            ? CANONICAL_CONNECTOR_CELLS
+            : IronWorkspacePlaneBootstrapPlanner.MAX_CONNECTOR_EDGES;
+        if (cells.size() < CANONICAL_CONNECTOR_CELLS || cells.size() > maxEdges) {
             return false;
         }
         VoxelCell laneOrigin = new VoxelCell(
@@ -650,17 +717,33 @@ final class IronProspectAtlas {
             && signature.sourceZ() == laneOrigin.z()
             ? new VoxelCell(signature.destinationX(), signature.feetY(), signature.destinationZ())
             : new VoxelCell(signature.sourceX(), signature.feetY(), signature.sourceZ());
-        int dx = Integer.compare(laneOrigin.x(), traversalSource.x());
-        int dz = Integer.compare(laneOrigin.z(), traversalSource.z());
-        for (int step = 1; step <= CANONICAL_CONNECTOR_CELLS; step++) {
-            VoxelCell expected = new VoxelCell(
-                traversalSource.x() + dx * step,
-                signature.feetY(),
-                traversalSource.z() + dz * step
-            );
-            if (!expected.equals(cells.get(step - 1))) {
+        // A cardinal path of length three between these endpoints is necessarily straight.
+        // Longer routes are permitted only for bounded workspace egress.
+        Set<VoxelCell> unique = new HashSet<>();
+        unique.add(traversalSource);
+        VoxelCell previous = traversalSource;
+        int previousDx = 0;
+        int previousDz = 0;
+        int turns = 0;
+        for (VoxelCell cell : cells) {
+            if (cell == null || cell.y() != signature.feetY() || !unique.add(cell)) {
                 return false;
             }
+            int dx = cell.x() - previous.x();
+            int dz = cell.z() - previous.z();
+            if (Math.abs(dx) + Math.abs(dz) != 1) {
+                return false;
+            }
+            if ((previousDx != 0 || previousDz != 0)
+                && (dx != previousDx || dz != previousDz)) {
+                turns++;
+                if (turns > IronWorkspacePlaneBootstrapPlanner.MAX_TURNS) {
+                    return false;
+                }
+            }
+            previousDx = dx;
+            previousDz = dz;
+            previous = cell;
         }
         return true;
     }
@@ -702,7 +785,7 @@ final class IronProspectAtlas {
         inspected.clear();
         regionStarts.clear();
         laneSignatures.clear();
-        connectorSignatures.clear();
+        connectorKinds.clear();
         exhaustedHeadings.clear();
         lastPosition = null;
         epoch = 0;

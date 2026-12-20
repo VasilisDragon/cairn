@@ -29,7 +29,7 @@ final class MiningWorkspaceBreadcrumbGapState {
         boolean admits(String action, String reason) {
             return switch (this) {
                 case MINE_NEARBY_IRON, FIELDKIT_RETURN -> "mine_nearby_iron".equals(action);
-                case MINE_IRON_RECOVERY -> "descend_staircase".equals(action)
+                case MINE_IRON_RECOVERY -> "mine_nearby_iron".equals(action)
                     && "mission:MINE_IRON_RECOVERY".equals(reason);
                 case TRANSACTION_ADMISSION ->
                     MiningWorkspaceTransaction.eligibleAction(action, reason)

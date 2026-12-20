@@ -336,8 +336,8 @@ function tableSetupAction(s) {
   return null;
 }
 
-function missionIronToolPreparationAction(s, budget, readiness = 'laneReady') {
-  if (!budget || budget?.[readiness] === true) return null;
+function missionIronToolPreparationAction(s, budget) {
+  if (!budget || budget.laneReady) return null;
   if (s.cobblestone < 3) return null;
 
   // Local reserve preparation is a single resource transaction even though the executors
@@ -368,15 +368,12 @@ function missionIronToolPreparationAction(s, budget, readiness = 'laneReady') {
   return 'craft_stone_pickaxe';
 }
 
-function ironToolReserveFingerprint(snapshot, budgetOpts = {}) {
-  const budget = ironAcquisitionToolBudget(snapshot, budgetOpts);
-  const requiredDurability = budget.recoveryDepth > 0
-    ? budget.recoveryRequiredDurability
-    : budget.laneRequiredDurability;
+function ironToolReserveFingerprint(snapshot) {
+  const budget = ironAcquisitionToolBudget(snapshot);
   const state = summarizeStatePlus(snapshot);
   return JSON.stringify({
     remaining: budget.remainingMissionIronCount,
-    required: requiredDurability,
+    required: budget.laneRequiredDurability,
     available: budget.spendableDurability,
     cobblestone: state.cobblestone,
     sticks: state.sticks,
@@ -694,9 +691,9 @@ function withIronHeading(intent, raw, heading) {
   };
 }
 
-function withIronToolBudgetFields(intent, raw, opts = {}) {
+function withIronToolBudgetFields(intent, raw) {
   if (!intent) return intent;
-  const budget = ironAcquisitionToolBudget(raw, opts);
+  const budget = ironAcquisitionToolBudget(raw);
   return {
     ...intent,
     remainingMissionIronCount: budget.remainingMissionIronCount,
@@ -705,37 +702,12 @@ function withIronToolBudgetFields(intent, raw, opts = {}) {
   };
 }
 
-function ironSearchRecoveryIntent(raw, ttlMs, heading = null) {
-  const s = summarizeStatePlus(raw);
-  if (!s.atIronDepth) {
-    return null;
-  }
-  let intent = {
-    action: 'descend_staircase',
-    ttlMs,
-    reason: 'mission:MINE_IRON_RECOVERY',
-    objective: 'MINE_IRON_RECOVERY',
-    recoveryObjective: 'MINE_IRON_RECOVERY',
-    trackObjective: 'MINE_IRON',
-  };
-  let recoveryDepth = 0;
-  if (Number.isFinite(raw?.y)) {
-    // IN-BAND recovery (o3 census, dry pockets x6 = the #1 fail class): the old floor (-48)
-    // marched each retry 8 blocks deeper, OUT of the iron band (peak y~16, thin below -24) and
-    // into half-speed deepslate — 5 of 6 exhausted runs ended prospecting at y=-1..-30. Recoveries
-    // now stay in the band: a shallow reset-descend toward the peak; the real relocation is the
-    // fresh MINE_IRON command's new prospect direction + full block budget.
-    const y = Math.floor(raw.y);
-    intent.targetY = Math.max(6, Math.min(y - 2, 16));
-    recoveryDepth = Math.max(0, y - intent.targetY);
-  }
-  intent = withIronHeading(intent, raw, heading);
-  return withIronToolBudgetFields(intent, raw, { recoveryDepth });
-}
-
-function ironSearchRecoveryDepth(raw, recovery) {
-  if (!Number.isFinite(raw?.y) || !Number.isFinite(recovery?.targetY)) return 0;
-  return Math.max(0, Math.floor(raw.y) - Math.floor(recovery.targetY));
+function ironRecoveryRejection(raw, feet) {
+  if (raw?.onGround !== true) return 'not_grounded';
+  if (raw.touchingWater === true) return 'touching_water';
+  if (!feet) return 'non_finite_feet';
+  if (feet.y < 13 || feet.y > 16) return 'outside_productive_band';
+  return null;
 }
 
 function descentRecoveryIntent(raw, ttlMs, objective) {
@@ -1549,11 +1521,58 @@ export class MissionOrchestrator {
     };
   }
 
-  #reportIronToolReserve(snapshot, intent, signals, source, budgetOpts = {}) {
-    const budget = ironAcquisitionToolBudget(snapshot, budgetOpts);
-    const requiredDurability = budget.recoveryDepth > 0
-      ? budget.recoveryRequiredDurability
-      : budget.laneRequiredDurability;
+  #abortIronSearch(signals, reason) {
+    const ms = this.state;
+    const attempts = ms.objectiveFailures.MINE_IRON;
+    ms.pendingRecoveryIntent = null;
+    ms.currentObjective = null;
+    ms.done = true;
+    ms.terminalReason = 'aborted';
+    ms.terminalObjective = 'ABORTED';
+    signals.push({ evt: 'mission.objective.exhausted', objective: 'MINE_IRON', reason, attempts });
+    signals.push({
+      evt: 'mission.aborted', objective: 'MINE_IRON', attempts,
+      reason: reason === 'wall_clock' ? 'iron_search_wall_clock' : 'iron_search_exhausted',
+    });
+    return { intent: idleIntent('aborted', this.ttlMs), signals, objective: 'ABORTED', done: true, replanned: false, source: 'aborted' };
+  }
+
+  #queueIronRecovery(snapshot, signals, trigger) {
+    const ms = this.state;
+    const attempt = ms.objectiveFailures.MINE_IRON;
+    if (attempt > this.ironSearchRecoveryLimit) return this.#abortIronSearch(signals, 'recovery_limit_reached');
+    const feet = canonicalGroundedDryPosition(snapshot);
+    const reason = ironRecoveryRejection(snapshot, feet);
+    if (reason) {
+      signals.push({
+        evt: 'mission.iron_search.productive_band_recovery_rejected', objective: 'MINE_IRON',
+        attempt, feetY: feet?.y ?? null, trigger, reason,
+      });
+      return this.#abortIronSearch(signals, 'no_recovery_available');
+    }
+
+    // Anchor the new heading at the frontier before a possible trip to the crafting table.
+    const heading = rotateIronSearchHeading(ms, snapshot, signals, trigger);
+    const recovery = withIronHeading({
+      action: 'mine_nearby_iron', ttlMs: this.ttlMs,
+      reason: 'mission:MINE_IRON_RECOVERY', objective: 'MINE_IRON_RECOVERY', trackObjective: 'MINE_IRON',
+    }, feet, heading);
+    ms.pendingRecoveryIntent = recovery;
+    signals.push({
+      evt: 'mission.objective.recovery_queued', objective: 'MINE_IRON',
+      action: recovery.action, reason: 'iron_search_relocate', attempt,
+    });
+    signals.push({
+      evt: 'mission.iron_search.productive_band_recovery_queued', objective: 'MINE_IRON',
+      action: recovery.action, attempt, feetY: feet.y, heading: heading.name,
+      targetX: recovery.targetX, targetZ: recovery.targetZ, trigger,
+    });
+    return null;
+  }
+
+  #reportIronToolReserve(snapshot, intent, signals, source) {
+    const budget = ironAcquisitionToolBudget(snapshot);
+    const requiredDurability = budget.laneRequiredDurability;
     // Any executable reserve plan is authoritative evidence that the prior resource/workspace
     // fingerprint is no longer blocking. A future shortage must be classified afresh.
     this.state.ironToolReserveBlockedKey = null;
@@ -1590,13 +1609,11 @@ export class MissionOrchestrator {
     });
   }
 
-  #blockIronToolReserve(snapshot, signals, source, budgetOpts = {}) {
+  #blockIronToolReserve(snapshot, signals, source) {
     const ms = this.state;
-    const budget = ironAcquisitionToolBudget(snapshot, budgetOpts);
-    const requiredDurability = budget.recoveryDepth > 0
-      ? budget.recoveryRequiredDurability
-      : budget.laneRequiredDurability;
-    const fingerprint = ironToolReserveFingerprint(snapshot, budgetOpts);
+    const budget = ironAcquisitionToolBudget(snapshot);
+    const requiredDurability = budget.laneRequiredDurability;
+    const fingerprint = ironToolReserveFingerprint(snapshot);
     if (fingerprint === ms.ironToolReserveBlockedKey) {
       ms.done = true;
       ms.terminalReason = 'aborted';
@@ -1663,15 +1680,15 @@ export class MissionOrchestrator {
     };
   }
 
-  #rejectRepeatedIronToolReserveBlock(snapshot, signals, source, budgetOpts = {}) {
+  #rejectRepeatedIronToolReserveBlock(snapshot, signals, source) {
     const blocked = this.state.ironToolReserveBlockedKey;
     if (blocked === null) return null;
-    const current = ironToolReserveFingerprint(snapshot, budgetOpts);
+    const current = ironToolReserveFingerprint(snapshot);
     if (current !== blocked) {
       this.state.ironToolReserveBlockedKey = null;
       return null;
     }
-    return this.#blockIronToolReserve(snapshot, signals, source, budgetOpts);
+    return this.#blockIronToolReserve(snapshot, signals, source);
   }
 
   // The HTTP adapter owns the stable command id and assigns it only after this orchestrator has
@@ -2592,10 +2609,28 @@ export class MissionOrchestrator {
       ms.currentObjective = null;
     }
 
+    // A replacement lane shares the original objective's deadline, including tool preparation.
+    const ironActive = ms.currentObjective === 'MINE_IRON' || recoveryToolPreparationPending;
+    const ironSatisfied = ironActive && objectiveAchieved('MINE_IRON', snapshot);
+    if (ironActive) {
+      if (ironSatisfied) {
+        ms.pendingRecoveryIntent = null;
+        ms.currentObjective = 'MINE_IRON';
+      } else if (now - ms.objectiveStartedAtMs >= this.objectiveWallClockMs) {
+        signals.push({ evt: 'mission.objective.failed', objective: 'MINE_IRON', reason: 'wall_clock' });
+        ms.objectiveFailures.MINE_IRON = (ms.objectiveFailures.MINE_IRON || 0) + 1;
+        ms.lastOutcome = 'failed:MINE_IRON:wall_clock';
+        return this.#abortIronSearch(signals, 'wall_clock');
+      } else if (context.heldIronIntent) {
+        const intent = context.heldIronIntent;
+        return { intent, signals, objective: intent.objective, done: false, replanned: false, source: 'recovery_in_flight' };
+      }
+    }
+
     // 1) Resolve the active objective: complete? or stalled (no progress for stallTimeoutMs — long
     // enough that a multi-poll in-world craft is NOT mistaken for a stall)?
     if (ms.currentObjective && !surfaceReturnFeedbackConsumed) {
-      const completionReason = typeof snapshot?.currentCommandCompletionReason === 'string'
+      const completionReason = !ironSatisfied && typeof snapshot?.currentCommandCompletionReason === 'string'
         ? snapshot.currentCommandCompletionReason
         : '';
       // Plane continuity: a completed 96-block executor slice is an accounting
@@ -2605,8 +2640,7 @@ export class MissionOrchestrator {
       // state, consume a retry, or queue MINE_IRON_RECOVERY. Authoritative inventory still wins
       // if the completed slice satisfied the objective on this same observation.
       if (ms.currentObjective === 'MINE_IRON'
-        && completionReason === 'mine_nearby_iron_complete:same_plane_continue'
-        && !objectiveAchieved('MINE_IRON', snapshot)) {
+        && completionReason === 'mine_nearby_iron_complete:same_plane_continue') {
         const heading = ensureIronSearchHeading(ms, snapshot);
         const continuationPlan = nextActionForObjective('MINE_IRON', snapshot);
         if (continuationPlan === null) {
@@ -2641,8 +2675,7 @@ export class MissionOrchestrator {
         && (
           completionReason === 'mine_nearby_iron_complete:tool_reserve_required'
           || completionReason === 'descent_complete:tool_reserve_required'
-        )
-        && !objectiveAchieved('MINE_IRON', snapshot)) {
+        )) {
         const reservePlan = nextActionForObjective('MINE_IRON', snapshot);
         if (reservePlan === null) {
           return this.#blockIronToolReserve(snapshot, signals, 'executor_feedback');
@@ -2675,8 +2708,7 @@ export class MissionOrchestrator {
           completionReason === 'craft_stone_pickaxe_failed:tool_reserve_unavailable'
           || completionReason === 'mine_nearby_iron_complete:tool_reserve_unavailable'
           || completionReason === 'descent_complete:tool_reserve_unavailable'
-        )
-        && !objectiveAchieved('MINE_IRON', snapshot)) {
+        )) {
         return this.#blockIronToolReserve(snapshot, signals, 'workspace_restock');
       }
       const partialKey = `${snapshot?.currentCommandId || ''}:${completionReason}`;
@@ -2995,35 +3027,16 @@ export class MissionOrchestrator {
         ms.consecutiveFailureCount = 0;
       }
       if (!escalatedRepeated) {
-      const completedFailure = completedCommandFailureForObjective(ms.currentObjective, snapshot);
+      const completedFailure = ironSatisfied ? null : completedCommandFailureForObjective(ms.currentObjective, snapshot);
       if (completedFailure) {
         signals.push({ evt: 'mission.objective.failed', objective: ms.currentObjective, reason: completedFailure });
         ms.objectiveFailures[ms.currentObjective] = (ms.objectiveFailures[ms.currentObjective] || 0) + 1;
         if (ms.currentObjective === 'MINE_IRON') {
-          const recoveryCount = ms.objectiveFailures[ms.currentObjective];
           if (completedFailure.includes('mine_nearby_iron_search_epoch_exhausted')) {
-            ms.done = true;
-            ms.terminalReason = 'aborted';
-            ms.terminalObjective = 'ABORTED';
-            signals.push({ evt: 'mission.objective.exhausted', objective: 'MINE_IRON', reason: 'search_epoch_budget', attempts: recoveryCount });
-            signals.push({ evt: 'mission.aborted', reason: 'iron_search_exhausted', objective: 'MINE_IRON', attempts: recoveryCount });
-            return { intent: idleIntent('aborted', this.ttlMs), signals, objective: 'ABORTED', done: true, replanned: false, source: 'aborted' };
+            return this.#abortIronSearch(signals, 'search_epoch_budget');
           }
-          const heading = rotateIronSearchHeading(ms, snapshot, signals, 'zero_gain');
-          const recovery = recoveryCount <= this.ironSearchRecoveryLimit
-            ? ironSearchRecoveryIntent(snapshot, this.ttlMs, heading)
-            : null;
-          if (recovery) {
-            ms.pendingRecoveryIntent = recovery;
-            signals.push({ evt: 'mission.objective.recovery_queued', objective: 'MINE_IRON', action: recovery.action, reason: 'iron_search_relocate', attempt: recoveryCount });
-          } else {
-            ms.done = true;
-            ms.terminalReason = 'aborted';
-            ms.terminalObjective = 'ABORTED';
-            signals.push({ evt: 'mission.objective.exhausted', objective: 'MINE_IRON', reason: recoveryCount > this.ironSearchRecoveryLimit ? 'recovery_limit_reached' : 'no_recovery_available', attempts: recoveryCount });
-            signals.push({ evt: 'mission.aborted', reason: 'iron_search_exhausted', objective: 'MINE_IRON', attempts: recoveryCount });
-            return { intent: idleIntent('aborted', this.ttlMs), signals, objective: 'ABORTED', done: true, replanned: false, source: 'aborted' };
-          }
+          const terminal = this.#queueIronRecovery(snapshot, signals, 'zero_gain');
+          if (terminal) return terminal;
         }
         ms.lastOutcome = `failed:${ms.currentObjective}:${completedFailure}`;
         ms.currentObjective = null;
@@ -3070,22 +3083,8 @@ export class MissionOrchestrator {
           );
         }
         if (ms.currentObjective === 'MINE_IRON') {
-          const recoveryCount = ms.objectiveFailures[ms.currentObjective];
-          const heading = rotateIronSearchHeading(ms, snapshot, signals, wallClocked ? 'wall_clock' : 'no_progress');
-          const recovery = recoveryCount <= this.ironSearchRecoveryLimit
-            ? ironSearchRecoveryIntent(snapshot, this.ttlMs, heading)
-            : null;
-          if (recovery) {
-            ms.pendingRecoveryIntent = recovery;
-            signals.push({ evt: 'mission.objective.recovery_queued', objective: 'MINE_IRON', action: recovery.action, reason: 'iron_search_relocate', attempt: recoveryCount });
-          } else {
-            ms.done = true;
-            ms.terminalReason = 'aborted';
-            ms.terminalObjective = 'ABORTED';
-            signals.push({ evt: 'mission.objective.exhausted', objective: 'MINE_IRON', reason: recoveryCount > this.ironSearchRecoveryLimit ? 'recovery_limit_reached' : 'no_recovery_available', attempts: recoveryCount });
-            signals.push({ evt: 'mission.aborted', reason: 'iron_search_exhausted', objective: 'MINE_IRON', attempts: recoveryCount });
-            return { intent: idleIntent('aborted', this.ttlMs), signals, objective: 'ABORTED', done: true, replanned: false, source: 'aborted' };
-          }
+          const terminal = this.#queueIronRecovery(snapshot, signals, 'no_progress');
+          if (terminal) return terminal;
         }
         ms.lastOutcome = `failed:${ms.currentObjective}:no_progress`;
         ms.currentObjective = null;
@@ -3100,26 +3099,14 @@ export class MissionOrchestrator {
         ? recoveryObjective.slice(0, -'_RECOVERY'.length)
         : recoveryObjective;
       const missionIronRecovery = recovery.reason === 'mission:MINE_IRON_RECOVERY';
-      const recoveryDepth = missionIronRecovery ? ironSearchRecoveryDepth(snapshot, recovery) : 0;
       if (missionIronRecovery) {
-        const repeatedBlock = this.#rejectRepeatedIronToolReserveBlock(
-          snapshot,
-          signals,
-          'recovery_preparation',
-          { recoveryDepth },
-        );
+        const repeatedBlock = this.#rejectRepeatedIronToolReserveBlock(snapshot, signals, 'recovery_preparation');
         if (repeatedBlock !== null) return repeatedBlock;
-        const state = summarizeStatePlus(snapshot);
-        const budget = ironAcquisitionToolBudget(snapshot, { recoveryDepth });
-        if (!budget.recoveryReady) {
-          const preparation = missionIronToolPreparationAction(state, budget, 'recoveryReady');
+        const budget = ironAcquisitionToolBudget(snapshot);
+        if (!budget.laneReady) {
+          const preparation = missionIronToolPreparationAction(summarizeStatePlus(snapshot), budget);
           if (preparation === null) {
-            return this.#blockIronToolReserve(
-              snapshot,
-              signals,
-              'recovery_preparation',
-              { recoveryDepth },
-            );
+            return this.#blockIronToolReserve(snapshot, signals, 'recovery_preparation');
           }
           const preparationIntent = {
             action: preparation,
@@ -3127,13 +3114,7 @@ export class MissionOrchestrator {
             reason: 'mission:MINE_IRON',
             objective: 'MINE_IRON',
           };
-          this.#reportIronToolReserve(
-            snapshot,
-            preparationIntent,
-            signals,
-            'recovery_preparation',
-            { recoveryDepth },
-          );
+          this.#reportIronToolReserve(snapshot, preparationIntent, signals, 'recovery_preparation');
           return {
             intent: preparationIntent,
             signals,
@@ -3150,13 +3131,16 @@ export class MissionOrchestrator {
       delete intent.recoveryObjective;
       delete intent.trackObjective;
       if (missionIronRecovery) {
-        intent = withIronToolBudgetFields(intent, snapshot, { recoveryDepth });
-        this.#reportIronToolReserve(snapshot, intent, signals, 'recovery_ready', { recoveryDepth });
+        intent = withIronToolBudgetFields(intent, snapshot);
+        this.#reportIronToolReserve(snapshot, intent, signals, 'recovery_ready');
       }
       ms.lastOutcome = `recovery:${recoveryFrom}:relocate`;
-      ms.objectiveProgressAtMs = now;
+      if (!missionIronRecovery) ms.objectiveProgressAtMs = now;
       if (trackObjective) ms.currentObjective = trackObjective;
-      return { intent, signals, objective: recoveryObjective, done: false, replanned: false, source: 'recovery' };
+      return {
+        intent, signals, objective: recoveryObjective, done: false, replanned: false,
+        restartCommand: missionIronRecovery, source: 'recovery',
+      };
     }
 
     // 2) No active objective -> ask the planner (the ONLY place the LLM is called).

@@ -551,7 +551,7 @@ test('iron recovery prepares reserve-safe tools before dispatch and preserves th
     furnaces: 1,
     furnacePlaced: true,
     atIronDepth: true,
-    y: 12,
+    y: 14,
   });
   await orch.step(mineReady);
   const preparing = await orch.step({
@@ -596,9 +596,11 @@ test('iron recovery prepares reserve-safe tools before dispatch and preserves th
     stonePickaxes: 1,
     totalStonePickaxeRemaining: 131,
     currentCommandCompleted: true,
-    currentCommandCompletionReason: 'craft_stone_pickaxe_complete:inventory_delta',
+    currentCommandCompletionReason: 'craft_stone_pickaxe_complete:craft_stone_pickaxe_typed_delta_verified',
   });
-  assert.equal(recovery.intent.action, 'descend_staircase');
+  assert.equal(recovery.intent.action, 'mine_nearby_iron');
+  assert.equal(recovery.intent.targetY, undefined);
+  assert.equal(recovery.restartCommand, true);
   assert.equal(recovery.intent.reason, 'mission:MINE_IRON_RECOVERY');
   assert.equal(recovery.source, 'recovery');
   assert.equal(recovery.intent.reservedIronPickaxeDurabilityFloor, 64);
@@ -620,7 +622,7 @@ test('mid-recovery tool loss is neutral reserve feedback rather than an iron-sea
     furnaces: 1,
     furnacePlaced: true,
     atIronDepth: true,
-    y: 12,
+    y: 14,
   });
   await orch.step(ready);
   const recovery = await orch.step({
@@ -644,7 +646,7 @@ test('mid-recovery tool loss is neutral reserve feedback rather than an iron-sea
     tablePlaced: false,
     currentCommandId: 'iron-recovery-tool-loss',
     currentCommandCompleted: true,
-    currentCommandCompletionReason: 'descent_complete:tool_reserve_unavailable',
+    currentCommandCompletionReason: 'mine_nearby_iron_complete:tool_reserve_unavailable',
   });
   assert.equal(feedback.done, false);
   assert.equal(feedback.objective, 'MINE_IRON');
@@ -1427,7 +1429,7 @@ test('recovery: a mid-mission material shortfall triggers block -> replan -> re-
   assert.ok(res.state.stonePickaxes >= 1, 'did not recover to a stone pickaxe');
 });
 
-test('recovery: failed MINE_IRON queues one relocation descent instead of immediately re-picking MINE_IRON', async () => {
+test('recovery: failed MINE_IRON switches lanes once and completes without descending', async () => {
   let t = 0;
   let blockedMine = false;
   const orch = new MissionOrchestrator({ complete: oracleBrain(), now: () => t, stallTimeoutMs: 1000, abortTimeoutMs: 60000 });
@@ -1439,7 +1441,7 @@ test('recovery: failed MINE_IRON queues one relocation descent instead of immedi
     furnaces: 1,
     furnacePlaced: true,
     atIronDepth: true,
-    y: 12,
+    y: 14,
   }, {
     maxSteps: 160,
     applyAction: (state, action) => {
@@ -1454,8 +1456,9 @@ test('recovery: failed MINE_IRON queues one relocation descent instead of immedi
   });
   assert.ok(blockedMine, 'test never blocked the first iron mine');
   assert.ok(res.signals.some((s) => s.evt === 'mission.objective.failed' && s.objective === 'MINE_IRON'), 'no failed MINE_IRON signal');
-  assert.ok(res.signals.some((s) => s.evt === 'mission.objective.recovery_queued'), 'no recovery queued signal');
-  assert.ok(res.actionTrace.includes('descend_staircase'), 'no relocation descent action');
+  assert.equal(res.signals.filter(s => s.evt === 'mission.iron_search.productive_band_recovery_queued').length, 1);
+  assert.equal(res.actionTrace.includes('descend_staircase'), false);
+  assert.ok(res.state.ironPickaxes >= 1 && res.state.equippedArmorPieces >= 4);
   assert.ok(res.done, 'mission should still finish after relocation');
 });
 
@@ -1575,7 +1578,7 @@ test('recovery: completed MINE_IRON command failure queues relocation without wa
     furnaces: 1,
     furnacePlaced: true,
     atIronDepth: true,
-    y: 12,
+    y: 14,
   });
 
   const first = await orch.step(mineReady);
@@ -1589,7 +1592,8 @@ test('recovery: completed MINE_IRON command failure queues relocation without wa
   });
 
   assert.equal(failed.objective, 'MINE_IRON_RECOVERY');
-  assert.equal(failed.intent.action, 'descend_staircase');
+  assert.equal(failed.intent.action, 'mine_nearby_iron');
+  assert.equal(failed.intent.targetY, undefined);
   assert.equal(failed.intent.remainingMissionIronCount, 27);
   assert.equal(failed.intent.reservedIronPickaxeCount, 1);
   assert.equal(failed.intent.reservedIronPickaxeDurabilityFloor, 64);
@@ -2567,20 +2571,16 @@ test('recovery: transient full inventory during iron pickup relocates once, clea
     furnacePlaced: true,
     atIronDepth: true,
     inventoryFull: true,
-    y: 12,
+    y: 14,
   }, {
     maxSteps: 240,
-    applyAction: (state, action) => {
-      if (action === 'mine_nearby_iron') {
-        t += state.inventoryFull ? 1500 : 200;
-        return applyAction(state, action);
-      }
-      if (action === 'descend_staircase' && state.inventoryFull) {
+    applyAction: (state, action, { out }) => {
+      if (out.intent.reason === 'mission:MINE_IRON_RECOVERY') {
         clearedInventoryPressure = true;
         t += 200;
         return applyAction({ ...state, inventoryFull: false }, action);
       }
-      t += 200;
+      t += action === 'mine_nearby_iron' && state.inventoryFull ? 1500 : 200;
       return applyAction(state, action);
     },
   });
@@ -2589,7 +2589,7 @@ test('recovery: transient full inventory during iron pickup relocates once, clea
   assert.ok(res.done, 'mission should finish after transient inventory pressure clears');
   assert.ok(res.signals.some((s) => s.evt === 'mission.objective.failed' && s.objective === 'MINE_IRON'), 'MINE_IRON did not fail on the blocked pickup');
   assert.ok(res.signals.some((s) => s.evt === 'mission.objective.recovery_queued' && s.objective === 'MINE_IRON'), 'missing bounded relocation recovery');
-  assert.equal(res.actionTrace.filter((action) => action === 'descend_staircase').length, 1, 'transient pressure should need exactly one relocation descent');
+  assert.equal(res.actionTrace.includes('descend_staircase'), false);
   assert.ok(res.state.ironPickaxes >= 1 && res.state.equippedArmorPieces >= 4, 'final iron gear objective incomplete');
 });
 
@@ -2611,7 +2611,7 @@ test('recovery: full inventory during iron pickup aborts cleanly after the bound
     furnacePlaced: true,
     atIronDepth: true,
     inventoryFull: true,
-    y: 12,
+    y: 14,
   }, {
     maxSteps: 80,
     applyAction: (state, action) => {
@@ -2624,7 +2624,7 @@ test('recovery: full inventory during iron pickup aborts cleanly after the bound
   assert.ok(res.signals.some((s) => s.evt === 'mission.objective.recovery_queued' && s.objective === 'MINE_IRON'), 'missing the bounded relocation attempt');
   assert.ok(res.signals.some((s) => s.evt === 'mission.objective.exhausted' && s.reason === 'recovery_limit_reached'), 'iron search did not exhaust after the recovery cap');
   assert.ok(res.signals.some((s) => s.evt === 'mission.aborted' && s.reason === 'iron_search_exhausted'), 'missing clean mission abort for persistent full inventory');
-  assert.equal(res.actionTrace.filter((action) => action === 'descend_staircase').length, 1, 'should not queue repeated relocation descents');
+  assert.equal(res.actionTrace.includes('descend_staircase'), false);
 });
 
 // ---- stall backstop --------------------------------------------------------
@@ -2642,35 +2642,36 @@ test('stall backstop: no progress for stallTimeoutMs marks the objective failed 
   assert.ok(failed, 'expected a time-based stall to raise mission.objective.failed');
 });
 
-test('iron-search recovery stays in the iron band instead of drifting deeper (o3 dry-pocket fix)', async () => {
-  // 5 of 6 exhausted o3 runs ended prospecting at y=-1..-30 after recoveries descended -8 each
-  // (old floor -48). Recoveries must stay near the y~16 iron peak.
-  let t = 1000;
-  const orch = new MissionOrchestrator({ complete: oracleBrain(), now: () => t, stallTimeoutMs: 1000 });
-  const atDepth = createInitialState({
+test('iron recovery requires grounded dry feet at Y13 through Y16 before rotating', async () => {
+  const ready = createInitialState({
     stonePickaxes: 2, stoneSwords: 1, cobblestone: 12, sticks: 4,
     tablePlaced: true, craftingTables: 1, furnaces: 1, furnacePlaced: true,
-    atIronDepth: true, y: 14,
+    atIronDepth: true, y: 14, x: 2.5, z: -0.5, yaw: 0,
   });
-  const first = await orch.step(atDepth);
-  assert.equal(first.objective, 'MINE_IRON');
-  t += 1500; // stall MINE_IRON -> recovery queued and returned in the same step
-  const second = await orch.step(atDepth);
-  assert.ok(
-    second.signals.some((s) => s.evt === 'mission.objective.recovery_queued'),
-    'expected an iron-search recovery'
-  );
-  assert.equal(second.intent.action, 'descend_staircase');
-  assert.equal(second.intent.targetY, 12, 'recovery from y=14 descends to 12 (in-band), not toward -48');
-  // From below the band, the reset clamps to the band floor rather than drifting deeper.
-  const deep = { ...atDepth, y: -20 };
-  let t2 = 1000;
-  const orch2 = new MissionOrchestrator({ complete: oracleBrain(), now: () => t2, stallTimeoutMs: 1000 });
-  await orch2.step(deep);
-  t2 += 1500;
-  const reset = await orch2.step(deep);
-  assert.equal(reset.intent.action, 'descend_staircase');
-  assert.equal(reset.intent.targetY, 6, 'below-band recovery clamps to the band floor (no further drift)');
+  for (const [change, rejected] of [
+    [{ y: 13 }], [{ y: 16.99 }], [{ y: 12.99 }, 'outside_productive_band'],
+    [{ y: 17 }, 'outside_productive_band'], [{ x: NaN }, 'non_finite_feet'],
+    [{ touchingWater: true }, 'touching_water'], [{ onGround: false }, 'not_grounded'],
+  ]) {
+    let now = 1000;
+    const orch = new MissionOrchestrator({ complete: oracleBrain(), now: () => now, stallTimeoutMs: 1000 });
+    const state = { ...ready, ...change };
+    await orch.step(state);
+    now += 1000;
+    const result = await orch.step(state);
+    if (rejected) {
+      assert.equal(result.objective, 'ABORTED', JSON.stringify(change));
+      assert.equal(orch.state.ironSearchTriedHeadings.size, 0);
+      assert.ok(result.signals.some(s => s.evt === 'mission.iron_search.productive_band_recovery_rejected'
+        && s.reason === rejected));
+    } else {
+      assert.equal(result.intent.action, 'mine_nearby_iron');
+      assert.equal(result.intent.targetY, undefined);
+      assert.deepEqual([result.intent.targetX, result.intent.targetZ], [14, -1]);
+      assert.equal(result.restartCommand, true);
+      assert.equal(orch.state.objectiveProgressAtMs, 1000);
+    }
+  }
 });
 
 test('iron-search partial progress resets failures and rotates a code-owned heading without recovery charge', async () => {
@@ -2803,7 +2804,8 @@ test('iron-search zero gain rotates the recovery sector and cumulative exhaustio
     currentCommandCompleted: true,
     currentCommandCompletionReason: 'mine_nearby_iron_failed:mine_nearby_iron_no_iron_after_prospecting',
   });
-  assert.equal(failed.intent.action, 'descend_staircase');
+  assert.equal(failed.intent.action, 'mine_nearby_iron');
+  assert.equal(failed.intent.targetY, undefined);
   assert.deepEqual([failed.intent.targetX, failed.intent.targetZ], [32, 30]);
   assert.ok(failed.signals.some((signal) => signal.evt === 'mission.iron_search.direction_rotated'));
 

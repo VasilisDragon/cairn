@@ -19,6 +19,44 @@ class IronProspectAtlasTest {
     private static final List<StaircaseDescentPlanner.Direction2d> CARDINALS = List.of(NORTH, EAST, SOUTH, WEST);
 
     @Test
+    void recoveryContextInspectionRejectsStaleIdentityWithoutMutatingTheEpoch() {
+        IronProspectAtlas atlas = new IronProspectAtlas();
+        assertEquals(
+            IronProspectAtlas.ContextCompatibility.UNINITIALIZED,
+            atlas.recoveryContextCompatibility(1L, "overworld", 0, 14, 0)
+        );
+
+        atlas.observeContext(1L, "overworld", 0, 14, 0);
+        atlas.beginEpoch();
+        atlas.accountCommand(12, 5_000L);
+        int epoch = atlas.epoch();
+        int blocks = atlas.epochBlocks();
+        long activeMs = atlas.epochActiveMs();
+
+        assertEquals(
+            IronProspectAtlas.ContextCompatibility.COMPATIBLE,
+            atlas.recoveryContextCompatibility(1L, "overworld", 12, 14, 0)
+        );
+        assertEquals(
+            IronProspectAtlas.ContextCompatibility.CONTEXT_CHANGED,
+            atlas.recoveryContextCompatibility(2L, "overworld", 12, 14, 0)
+        );
+        assertEquals(
+            IronProspectAtlas.ContextCompatibility.CONTEXT_CHANGED,
+            atlas.recoveryContextCompatibility(1L, "the_nether", 12, 14, 0)
+        );
+        assertEquals(
+            IronProspectAtlas.ContextCompatibility.POSITION_DISCONTINUITY,
+            atlas.recoveryContextCompatibility(1L, "overworld", 65, 14, 0)
+        );
+
+        assertEquals(epoch, atlas.epoch());
+        assertEquals(blocks, atlas.epochBlocks());
+        assertEquals(activeMs, atlas.epochActiveMs());
+        assertTrue(atlas.epochActive());
+    }
+
+    @Test
     void recordsOnlyExactFacesOfAVerifiedClearedBlock() {
         IronProspectAtlas atlas = new IronProspectAtlas();
         atlas.recordClearedProspectBlock(10, 14, 20);
@@ -246,6 +284,35 @@ class IronProspectAtlasTest {
     }
 
     @Test
+    void invalidWorkspaceDetoursLeaveTheAtlasUnchanged() {
+        IronProspectAtlas atlas = new IronProspectAtlas();
+        IronProspectAtlas.LaneSignature lane = new IronProspectAtlas.LaneSignature(16, 0, -3, 1, 0, 12);
+        IronProspectAtlas.ConnectorSignature connector =
+            new IronProspectAtlas.ConnectorSignature(16, 0, 0, 0, -3);
+        List<VoxelCell> tooManyTurns = List.of(
+            new VoxelCell(-1, 16, 0), new VoxelCell(-1, 16, -1),
+            new VoxelCell(0, 16, -1), new VoxelCell(0, 16, -2), new VoxelCell(0, 16, -3)
+        );
+        List<VoxelCell> tooLong = List.of(
+            new VoxelCell(-1, 16, 0), new VoxelCell(-2, 16, 0), new VoxelCell(-3, 16, 0),
+            new VoxelCell(-3, 16, -1), new VoxelCell(-3, 16, -2), new VoxelCell(-3, 16, -3),
+            new VoxelCell(-2, 16, -3), new VoxelCell(-1, 16, -3), new VoxelCell(0, 16, -3)
+        );
+        List<VoxelCell> overlapsLane = List.of(
+            new VoxelCell(1, 16, 0), new VoxelCell(1, 16, -1),
+            new VoxelCell(1, 16, -2), new VoxelCell(1, 16, -3), new VoxelCell(0, 16, -3)
+        );
+        for (List<VoxelCell> detour : List.of(tooManyTurns, tooLong, overlapsLane)) {
+            assertEquals(IronProspectAtlas.PlanRegistrationResult.INVALID_PLAN,
+                atlas.registerPlan(lane, connector, IronProspectAtlas.ConnectorKind.WORKSPACE_EGRESS,
+                    detour, laneCells(lane)));
+        }
+        assertEquals(0, atlas.laneCount());
+        assertEquals(0, atlas.connectorCount());
+        assertEquals(0, atlas.regionCount());
+    }
+
+    @Test
     void regionSaturationRejectsPlanWithoutPartialMutation() {
         IronProspectAtlas atlas = new IronProspectAtlas(100, 1, 10, 10, 384, 900_000L);
         IronProspectAtlas.LaneSignature crossing =
@@ -256,8 +323,12 @@ class IronProspectAtlasTest {
         assertEquals(0, atlas.regionCount());
         assertEquals(0, atlas.laneCount());
         assertEquals(0, atlas.connectorCount());
-        assertTrue(atlas.consumeSaturationEvent());
+        assertFalse(atlas.saturated());
         assertFalse(atlas.consumeSaturationEvent());
+
+        IronProspectAtlas.LaneSignature local = new IronProspectAtlas.LaneSignature(14, 0, 0, 1, 0, 12);
+        assertEquals(IronProspectAtlas.PlanRegistrationResult.REGISTERED,
+            atlas.registerPlan(local, null, List.of(), laneCells(local)));
     }
 
     @Test

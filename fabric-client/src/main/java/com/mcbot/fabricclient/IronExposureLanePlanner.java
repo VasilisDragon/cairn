@@ -11,9 +11,8 @@ import java.util.Set;
 /**
  * Selects one bounded, same-plane iron prospect lane without inventing exposure or movement.
  *
- * <p>This is deliberately not a path finder. It considers the current straight continuation and
- * the two deterministic spacing-three U-turns only. The caller remains responsible for executing
- * and verifying every break and stance.</p>
+ * <p>Ordinary lanes alternate direction after a lateral shift. Recovery may keep the original
+ * heading after a shift. The caller verifies each break and stance during execution.</p>
  */
 final class IronExposureLanePlanner {
     static final int MIN_PRODUCTIVE_FEET_Y = 13;
@@ -152,6 +151,14 @@ final class IronExposureLanePlanner {
     }
 
     static Result plan(Request request) {
+        return plan(request, false);
+    }
+
+    static Result planProductiveBandRecovery(Request request) {
+        return plan(request, true);
+    }
+
+    private static Result plan(Request request, boolean shiftedForwardRecovery) {
         if (request == null
             || request.origin() == null
             || request.heading() == null
@@ -189,14 +196,16 @@ final class IronExposureLanePlanner {
         }
 
         List<Candidate> candidates = new ArrayList<>(2);
-        StaircaseDescentPlanner.Direction2d reverse = reverse(request.heading());
+        StaircaseDescentPlanner.Direction2d lateralHeading = shiftedForwardRecovery
+            ? request.heading()
+            : reverse(request.heading());
         for (int side : new int[] {-1, 1}) {
             List<VoxelCell> connector = lateralConnector(origin, request.heading(), side);
             VoxelCell laneOrigin = connector.getLast();
             Candidate lateral = evaluate(
                 request,
                 laneOrigin,
-                reverse,
+                lateralHeading,
                 connector,
                 false,
                 completedFootprint
@@ -307,17 +316,8 @@ final class IronExposureLanePlanner {
         route.add(request.origin());
         route.addAll(connector);
         route.addAll(lane);
-        Set<IronProspectAtlas.InspectedCell> shell = exposureShell(route);
-        int overlap = 0;
-        for (IronProspectAtlas.InspectedCell cell : shell) {
-            if (request.inspectedCells().contains(cell)) {
-                overlap++;
-            }
-        }
-        int freshShell = shell.size() - overlap;
-        int projectedBreaks = projectedBreaks(perception, route);
-        double ratio = freshShell / (double) Math.max(1, projectedBreaks);
-        if (freshShell < MIN_FRESH_SHELL_CELLS || ratio + 1.0E-9D < MIN_FRESH_SHELL_PER_BREAK) {
+        Exposure exposure = measureExposure(perception, route, request.inspectedCells());
+        if (!exposure.productive()) {
             return null;
         }
 
@@ -335,16 +335,42 @@ final class IronExposureLanePlanner {
             lane,
             laneSignature,
             connectorSignature,
-            freshShell,
-            overlap,
-            projectedBreaks,
-            ratio,
+            exposure.freshShellCells(),
+            exposure.overlapCells(),
+            exposure.projectedBreaks(),
+            exposure.freshShellPerBreak(),
             straight
         );
         return new Candidate(plan);
     }
 
-    private static Set<VoxelCell> completedLaneFootprint(
+    record Exposure(int freshShellCells, int overlapCells, int projectedBreaks) {
+        double freshShellPerBreak() {
+            return freshShellCells / (double) Math.max(1, projectedBreaks);
+        }
+
+        boolean productive() {
+            return freshShellCells >= MIN_FRESH_SHELL_CELLS
+                && freshShellPerBreak() + 1.0E-9D >= MIN_FRESH_SHELL_PER_BREAK;
+        }
+    }
+
+    static Exposure measureExposure(
+        Perception perception,
+        List<VoxelCell> route,
+        Set<IronProspectAtlas.InspectedCell> inspected
+    ) {
+        Set<IronProspectAtlas.InspectedCell> shell = exposureShell(route);
+        int overlap = 0;
+        for (IronProspectAtlas.InspectedCell cell : shell) {
+            if (inspected.contains(cell)) {
+                overlap++;
+            }
+        }
+        return new Exposure(shell.size() - overlap, overlap, projectedBreaks(perception, route, 1));
+    }
+
+    static Set<VoxelCell> completedLaneFootprint(
         Set<IronProspectAtlas.LaneSignature> completedLanes
     ) {
         Set<VoxelCell> footprint = new HashSet<>();
@@ -362,9 +388,9 @@ final class IronExposureLanePlanner {
         return !candidate.equals(permittedSource) && completedFootprint.contains(candidate);
     }
 
-    private static int projectedBreaks(Perception perception, List<VoxelCell> route) {
+    static int projectedBreaks(Perception perception, List<VoxelCell> route, int first) {
         Set<VoxelCell> bodyBlocks = new HashSet<>();
-        for (int index = 1; index < route.size(); index++) {
+        for (int index = first; index < route.size(); index++) {
             VoxelCell feet = route.get(index);
             bodyBlocks.add(feet);
             bodyBlocks.add(new VoxelCell(feet.x(), feet.y() + 1, feet.z()));
@@ -384,7 +410,7 @@ final class IronExposureLanePlanner {
             && perception.isClear(new VoxelCell(feet.x(), feet.y() + 1, feet.z()));
     }
 
-    private static boolean safeProspectiveStance(Perception perception, VoxelCell feet) {
+    static boolean safeProspectiveStance(Perception perception, VoxelCell feet) {
         if (!stanceEnvironmentSafe(perception, feet)) {
             return false;
         }
@@ -410,7 +436,7 @@ final class IronExposureLanePlanner {
         return perception.isClear(block) || perception.isProspectable(block);
     }
 
-    private static List<VoxelCell> lateralConnector(
+    static List<VoxelCell> lateralConnector(
         VoxelCell origin,
         StaircaseDescentPlanner.Direction2d heading,
         int side

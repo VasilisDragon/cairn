@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 class IronExposureLanePlannerTest {
     private static final StaircaseDescentPlanner.Direction2d SOUTH =
         new StaircaseDescentPlanner.Direction2d(0, 1, "south");
+    private static final StaircaseDescentPlanner.Direction2d EAST =
+        new StaircaseDescentPlanner.Direction2d(1, 0, "east");
 
     @Test
     void selectsExactTwelveCellStraightContinuationFirst() {
@@ -33,6 +35,7 @@ class IronExposureLanePlannerTest {
         assertEquals(74, plan.freshShellCells());
         assertTrue(plan.freshShellPerBreak() >= 2.5D);
         assertEquals(1, result.consideredCandidates());
+        assertEquals(plan, IronExposureLanePlanner.planProductiveBandRecovery(request(perception)).plan());
     }
 
     @Test
@@ -98,6 +101,47 @@ class IronExposureLanePlannerTest {
         assertEquals(new VoxelCell(-3, 14, 0), plan.laneOrigin());
         assertEquals("north", plan.heading().name());
         assertEquals(new VoxelCell(-3, 14, -12), plan.lane().getLast());
+    }
+
+    @Test
+    void recoveryShiftsAroundProtectedFurnaceWithoutReversingTheHeading() {
+        VoxelCell origin = new VoxelCell(300, 16, 320);
+        VoxelCell furnace = new VoxelCell(301, 16, 320);
+        TestPerception perception = TestPerception.openOrigin(origin);
+        perception.excluded.add(furnace);
+        IronExposureLanePlanner.Request request = new IronExposureLanePlanner.Request(
+            origin, EAST, perception, Set.of(), Set.of(), Set.of());
+
+        IronExposureLanePlanner.Plan plan =
+            IronExposureLanePlanner.planProductiveBandRecovery(request).plan();
+
+        assertEquals(EAST, plan.heading());
+        assertEquals(List.of(
+            new VoxelCell(300, 16, 319),
+            new VoxelCell(300, 16, 318),
+            new VoxelCell(300, 16, 317)
+        ), plan.connector());
+        assertEquals(new VoxelCell(312, 16, 317), plan.lane().getLast());
+        assertEquals(16, plan.completeRoute().size());
+        assertFalse(plan.completeRoute().contains(furnace));
+    }
+
+    @Test
+    void productiveBandRecoveryCannotCrossCompletedFootprintOrSealedAlternateConnector() {
+        VoxelCell origin = new VoxelCell(0, 14, 12);
+        TestPerception perception = TestPerception.openOrigin(origin);
+        perception.excluded.add(new VoxelCell(1, 14, 12));
+        perception.excluded.add(new VoxelCell(0, 14, 13));
+        IronProspectAtlas.LaneSignature completedSouth =
+            new IronProspectAtlas.LaneSignature(14, 0, 0, 0, 1, 12);
+        IronExposureLanePlanner.Request request = new IronExposureLanePlanner.Request(
+            origin, EAST, perception, Set.of(), Set.of(completedSouth), Set.of());
+
+        IronExposureLanePlanner.Result result =
+            IronExposureLanePlanner.planProductiveBandRecovery(request);
+
+        assertEquals(IronExposureLanePlanner.Action.REJECT, result.action());
+        assertEquals("plane_exhausted", result.reason());
     }
 
     @Test
@@ -187,6 +231,7 @@ class IronExposureLanePlannerTest {
             assertEquals(IronExposureLanePlanner.Action.REJECT, result.action(), kind.name());
             assertEquals("plane_exhausted", result.reason(), kind.name());
             assertNull(result.plan(), kind.name());
+            assertEquals(result, IronExposureLanePlanner.planProductiveBandRecovery(request(perception)), kind.name());
         }
     }
 

@@ -31,6 +31,27 @@ final class MissionIronToolReservePolicyTest {
     }
 
     @Test
+    void workspaceBootstrapAloneCanReserveThirtyTwoProjectedBreaks() {
+        MissionIronToolReservePolicy.FrozenLaneHorizon bootstrap =
+            new MissionIronToolReservePolicy.FrozenLaneHorizon(32, 8, 8, true);
+        MissionIronToolReservePolicy.FrozenLaneHorizon ordinary =
+            new MissionIronToolReservePolicy.FrozenLaneHorizon(32, 8, 8);
+
+        assertTrue(bootstrap.valid());
+        assertEquals(48, bootstrap.requiredDurability());
+        assertFalse(ordinary.valid());
+        assertFalse(new MissionIronToolReservePolicy.FrozenLaneHorizon(33, 0, 0, true).valid());
+
+        MissionIronToolReservePolicy.Assessment admitted = MissionIronToolReservePolicy.assess(
+            request(List.of(stone(0, 48)), 0, 1, bootstrap)
+        );
+        assertEquals(48, admitted.requiredDurability());
+        assertEquals(MissionIronToolReservePolicy.Status.READY, admitted.status());
+        assertEquals(MissionIronToolReservePolicy.Status.RESTOCK_REQUIRED,
+            MissionIronToolReservePolicy.assess(request(List.of(stone(0, 47)), 0, 1, bootstrap)).status());
+    }
+
+    @Test
     void recoveryRequirementIncludesAllowanceAndNextLaneWithoutExtendingEpochWork() {
         MissionIronToolReservePolicy.Request request = request(
             List.of(stone(0, 80)),

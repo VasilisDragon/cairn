@@ -79,6 +79,8 @@ export function createMissionBrainHandler(opts = {}) {
     now: nowFn,
     stallTimeoutMs: opts.stallTimeoutMs,
     abortTimeoutMs: opts.abortTimeoutMs,
+    objectiveWallClockMs: opts.objectiveWallClockMs,
+    ironSearchRecoveryLimit: opts.ironSearchRecoveryLimit,
     gatherRecoveryLimit: opts.gatherRecoveryLimit,
     exploreEnabled: opts.exploreEnabled === true,
     exploreLegBlocks: opts.exploreLegBlocks,
@@ -352,6 +354,7 @@ export function createMissionBrainHandler(opts = {}) {
         setupReadyAtMs: 0,
         lastCommandId: null,
         lastAction: null,
+        ironCommand: null,
         frozenIronToolContract: null,
         frozenDescentLifetime: null,
         frozenDescentIntent: null,
@@ -473,20 +476,20 @@ export function createMissionBrainHandler(opts = {}) {
       : (typeof orchestratorSnapshot?.activeNavigationCommandId === 'string'
           ? orchestratorSnapshot.activeNavigationCommandId.trim()
           : '');
-    const uncorrelatedDescentCompletion = rawCompletion && entry.frozenDescentLifetime
-      && explicitCompletedCommandId !== entry.frozenDescentLifetime.commandId;
-    if (uncorrelatedDescentCompletion) {
-      // The legacy fallback to lastCommandId cannot retire a frozen lifetime.
-      // Suppress only this unmatched receipt; inventory and observed position
-      // remain live, and the original held command/deadline remain unchanged.
+    const ironCommand = entry.ironCommand;
+    const ownedId = entry.frozenDescentLifetime?.commandId || ironCommand?.commandId;
+    const unmatched = ownedId && (rawCompletion || explicitCompletedCommandId)
+      && explicitCompletedCommandId !== ownedId;
+    if (unmatched || (ironCommand && !rawCompletion && orchestratorSnapshot?.currentCommandCompletionReason)) {
+      // An old or anonymous receipt cannot retire an owned command. Inventory and position stay live.
       orchestratorSnapshot = {
         ...orchestratorSnapshot, currentCommandCompleted: false, currentCommandCompletionReason: '',
       };
     }
-    const completedCommandId = rawCompletion && !uncorrelatedDescentCompletion
+    const completedCommandId = rawCompletion && !unmatched
       ? (explicitCompletedCommandId || entry.lastCommandId)
       : null;
-    const completionAcknowledged = rawCompletion && !uncorrelatedDescentCompletion
+    const completionAcknowledged = rawCompletion && !unmatched
       && Boolean(completedCommandId)
       && completedCommandId === entry.lastCommandId;
     if (entry.frozenDescentLifetime && !completionAcknowledged) {
@@ -572,6 +575,10 @@ export function createMissionBrainHandler(opts = {}) {
     const out = await entry.orch.step(raw, {
       completedCommandId,
       activeCommandId: explicitCompletedCommandId || entry.lastCommandId,
+      // A recovery replaces ordinary mining with the same action. Keep that lane frozen
+      // until its own completion, and replay the replacement if a prior receipt repeats.
+      heldIronIntent: ironCommand && !completionAcknowledged && (ironCommand.requiresReceipt || unmatched)
+        ? ironCommand.intent : null,
     });
     for (const sig of out.signals) {
       emit({ ...sig, instanceId });
@@ -614,6 +621,16 @@ export function createMissionBrainHandler(opts = {}) {
     if (baselineCommandNewThisPoll) {
       commandSeq += 1;
       entry.lastCommandId = `mission-${instanceId}-${commandSeq}`;
+      const ironRecovery = out.intent.reason === 'mission:MINE_IRON_RECOVERY';
+      entry.ironCommand = out.intent.reason === 'mission:MINE_IRON' || ironRecovery
+        ? {
+          commandId: entry.lastCommandId,
+          intent: Object.freeze({ ...out.intent }),
+          requiresReceipt: ironRecovery || out.source === 'recovery_preparation',
+          fixedHeading: ironRecovery || out.source === 'same_plane_continue',
+        }
+        : null;
+      if (ironRecovery) entry.lastHintTarget = null;
       entry.frozenDescentLifetime = newDescentLifetime;
       entry.frozenDescentIntent = null;
       entry.descentLifetimeLastObservedAtMs = newDescentLifetime?.issuedAtMs ?? null;
@@ -737,7 +754,7 @@ export function createMissionBrainHandler(opts = {}) {
 
     // Best-effort target for live actions that benefit from a known fixture direction. Controlled
     // fixture hints come first when present; otherwise live perception supplies opportunistic targets.
-    if (supportsTargetHints(intent.action)) {
+    if (supportsTargetHints(intent.action) && !entry.ironCommand?.fixedHeading) {
       const target = chooseTargetHint(intent.action, baseSnapshot, targetHints, entry.consumedTargetHints);
       if (target) {
         intent.targetX = target.x;

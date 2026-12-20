@@ -29,7 +29,7 @@ integrated singleplayer.
 
 - **Navigation** — grid A* pathfinding, kinematics-aware following, walkability classification.
 - **Gathering** — log/tree harvesting with reachable-target selection.
-- **Crafting & smelting** — 2×2 and 3×3 recipes, furnace control, charcoal.
+- **Crafting & smelting** — 2×2 and 3×3 recipes, furnace control, charcoal. See [17 workstation cases and 30 fresh-world attempts](../research/fabric/README.md).
 - **Block interaction** — break / place with reach/occlusion handling and tool selection.
 - **Survival reflex** — eat, surface when air runs low, then look for a connected route to dry land.
 - **Combat reflex** — fight or flee based on health, equipment, the selected threat and group size. See the [survival and combat field notes](field-notes.md) for controlled runs and limits.

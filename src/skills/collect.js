@@ -18,7 +18,7 @@ import config from '../config.js';
 import log from '../logger.js';
 import buildSnapshot from '../state/snapshot.js';
 import { readBotInventoryCounts } from '../state/materials.js';
-import { toVec3 } from '../state/positions.js';
+import { mergePositionKeys, toVec3 } from '../state/positions.js';
 import { blockModificationPolicy } from '../state/world_model.js';
 import {
   authorizeBlockBreak,
@@ -78,6 +78,7 @@ const COLLECT_BLOCK_POST_PICKUP_WAIT_MS = 2500;
 const TREE_CLEANUP_AFTER_GOAL_PICKUP_WAIT_MS = 500;
 const TREE_CLUSTER_CLEANUP_MULTIPLIER = 1.5;
 const LOG_COLLECTION_MOVEMENT_POLICY = Symbol('logCollectionMovementPolicy');
+const PROTECTED_BLOCK_POLICY = Symbol('protectedBlockPolicy');
 const LOG_COLLECTION_OBSTRUCTION_COST = 100;
 const LOG_CLUSTER_NEIGHBORS = Object.freeze([
   [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
@@ -334,6 +335,7 @@ export async function run(bot, params, ctx) {
       const movementPolicy = configureCollectMovements(bot, ctx, worldModel, {
         blockName,
         requestedName,
+        protectedPositions,
       });
       if (!movementPolicy.ok) {
         const stateCtx = movementPolicy.worldModelError ? { ...ctx, worldModelStore: null } : ctx;
@@ -346,10 +348,7 @@ export async function run(bot, params, ctx) {
       const cleanupTargetTimeoutMs = cleanupAfterGoalTargetTimeoutMs(s, goal, ctx, params);
       outcome = await awaitCollectBlock(bot, target, ctx.signal, {
         ownerToken: acq.token,
-        authorizeDig: (block) => finalCollectAuthorization(bot, ctx, block, {
-          worldModel,
-          protectedPositions,
-        }),
+        authorizeDig: (block) => finalCollectAuthorization(bot, ctx, block, { worldModel }),
         ...(cleanupTargetTimeoutMs !== null
           ? { targetTimeoutMs: cleanupTargetTimeoutMs }
           : {}),
@@ -1259,11 +1258,16 @@ function collectModificationPolicy(position, opts = {}) {
   return blockModificationPolicy(opts.worldModel, position, { margin: opts.doNotTouchMargin ?? 0 });
 }
 
+function collectProtectedPositionsFromContext(ctx) {
+  const runtime = ctx.runtimeContext;
+  return mergePositionKeys(ctx.collectProtectedPositions, runtime?.collectProtectedPositions, runtime?.shaftEscape?.positions);
+}
+
 function finalCollectAuthorization(bot, ctx, block, opts = {}) {
   const position = block?.position;
   const collectPolicy = collectModificationPolicy(position, {
     supportPosition: supportUnderPosition(bot.entity?.position),
-    protectedPositions: opts.protectedPositions,
+    protectedPositions: collectProtectedPositionsFromContext(ctx),
     worldModel: null,
   });
   if (!collectPolicy.ok) return collectPolicy;
@@ -1278,22 +1282,6 @@ function isUnsafeSameColumnDescent(position, opts = {}) {
   const p = blockPosition(position);
   const prev = blockPosition(previous);
   return p.x === prev.x && p.z === prev.z && p.y < prev.y;
-}
-
-function collectProtectedPositionsFromContext(ctx = {}) {
-  const raw = ctx.collectProtectedPositions;
-  if (!raw) return null;
-  if (raw instanceof Set) return raw;
-  if (!Array.isArray(raw)) return null;
-  const keys = new Set();
-  for (const position of raw) {
-    if (!position) continue;
-    const x = Math.floor(Number(position.x));
-    const y = Math.floor(Number(position.y));
-    const z = Math.floor(Number(position.z));
-    if ([x, y, z].every(Number.isFinite)) keys.add(`${x},${y},${z}`);
-  }
-  return keys.size > 0 ? keys : null;
 }
 
 function matchingProtectedPosition(position, protectedPositions) {
@@ -1319,6 +1307,11 @@ function configureCollectMovements(bot, ctx, worldModel, opts = {}) {
   movements.allowParkour = false;
   if (Array.isArray(movements.scafoldingBlocks)) movements.scafoldingBlocks = [];
   applyLogCollectionMovementPolicy(movements, opts);
+  // The collector can dig obstacles en route. Keep the stairs walkable.
+  const keys = opts.protectedPositions;
+  const noBreak = block => block?.position && keys.has(posKey(block.position)) ? 100 : 0;
+  Object.defineProperty(noBreak, PROTECTED_BLOCK_POLICY, { value: true });
+  replaceMovementPolicy(movements.exclusionAreasBreak, noBreak, PROTECTED_BLOCK_POLICY);
   applyHazardMovementPolicy(movements, bot);
   if (worldModel) {
     const policy = applyWorldModelMovementPolicy(movements, ctx, { worldModel });

@@ -258,6 +258,32 @@ test('collect log movement policy discourages breaking or walking through leaves
   assert.ok(harness.bot.collectBlock.movements.exclusionAreasStep.some((fn) => fn(leaf) >= 100));
 });
 
+test('collect combines local and live shaft protections without blocking travel on the stairs', async () => {
+  const step = pos(1, 64, 0);
+  const local = pos(2, 64, 0);
+  const spare = pos(3, 64, 0);
+  const harness = makeCollectHarness([step, local, spare], async ({ target, blocks, inventory }) => {
+    blocks.delete(posKey(target.position));
+    inventory.oak_log++;
+  });
+  const runtimeContext = {};
+  const ctx = { ...collectCtx(null, {}), runtimeContext, collectProtectedPositions: [local] };
+  // A nested mining call can receive its context before the shaft is finished.
+  runtimeContext.collectProtectedPositions = new Set([posKey(step)]);
+  const params = { block: 'oak_log', count: 1, finishTree: false };
+  assert.equal((await runCollect(harness.bot, params, ctx)).ok, true);
+  assert.deepEqual(harness.collectedTargets, [posKey(spare)]);
+  const movements = harness.bot.collectBlock.movements;
+  const stair = harness.bot.blockAt(step);
+  assert.ok(movements.exclusionAreasBreak.some(fn => fn(stair) >= 100));
+  assert.ok(movements.exclusionAreasStep.every(fn => fn(stair) < 100));
+
+  delete runtimeContext.collectProtectedPositions;
+  assert.equal((await runCollect(harness.bot, params, { ...ctx, callState: {} })).ok, true);
+  assert.deepEqual(harness.collectedTargets, [posKey(spare), posKey(step)]);
+  assert.ok(movements.exclusionAreasBreak.every(fn => fn(stair) < 100));
+});
+
 test('collect cobblestone mines stone and counts the target item inventory', async () => {
   const callState = {};
   const harness = makeDropSourceHarness({

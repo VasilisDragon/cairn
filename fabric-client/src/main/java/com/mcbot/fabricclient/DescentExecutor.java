@@ -1,5 +1,6 @@
 package com.mcbot.fabricclient;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
@@ -127,7 +128,7 @@ public final class DescentExecutor implements ObjectiveExecutor {
             DescentRejoinPolicy.Plan plan = DescentRejoinPolicy.plan(live, reached,
                 rejoinCell(feet), rejoinCell(run.currentFeet),
                 cell -> rejoinSafeCell(client, perception, cell),
-                (from, to) -> SurfaceReturnTrailGapPlanner.reversibleStep(perception, from, to));
+                (from, to) -> TrailRepairPlanner.reversibleStep(perception, from, to));
             if (!plan.accepted()) {
                 logDescentRejoin(run, player, "rejected", plan.failure(), nowMs);
                 return failDescent(effective, run, nowMs, "descent_rejoin_" + plan.failure());
@@ -151,7 +152,7 @@ public final class DescentExecutor implements ObjectiveExecutor {
         WorldVoxelPerception perception = rejoinPerception(client, run.rejoinRoute);
         if (!DescentRejoinPolicy.validRoute(run.rejoinRoute,
             cell -> rejoinSafeCell(client, perception, cell),
-            (from, to) -> SurfaceReturnTrailGapPlanner.reversibleStep(perception, from, to))) {
+            (from, to) -> TrailRepairPlanner.reversibleStep(perception, from, to))) {
             return failDescent(effective, run, nowMs, "descent_rejoin_unsafe_route");
         }
         VoxelCell target = run.rejoinTraversal.activeWaypoint();
@@ -219,7 +220,7 @@ public final class DescentExecutor implements ObjectiveExecutor {
                 if (!client.world.isChunkLoaded((cell.x() + dx) >> 4, (cell.z() + dz) >> 4)) return false;
             }
         }
-        return SurfaceReturnTrailGapPlanner.safeCell(perception, cell);
+        return TrailRepairPlanner.safeCell(perception, cell);
     }
 
     private void logDescentRejoin(DescentRun run, ClientPlayerEntity player, String event, String reason, long nowMs) {

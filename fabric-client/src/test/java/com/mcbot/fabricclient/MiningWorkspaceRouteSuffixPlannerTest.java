@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
@@ -15,13 +16,23 @@ class MiningWorkspaceRouteSuffixPlannerTest {
     private static final int FEET_Y = 64;
 
     @Test
+    void miningRejectsAnOtherwiseWalkableDetourAtTheEdgeOfTheSurvey() {
+        TestWorld world = levelWorld(-1, 3, -1, 1);
+        world.removeSupport(1, 63, 0);
+        List<VoxelCell> route = List.of(cell(0, 0), cell(1, 0), cell(2, 0));
+
+        assertTrue(TrailRepairPlanner.rejoin(world, route, 1).found());
+        assertFailure("no_safe_connector", MiningWorkspaceRouteSuffixRepair.plan(world, route, 1));
+    }
+
+    @Test
     void selectsImmediateForwardRejoinAroundInvalidWaypoint() {
         TestWorld world = levelWorld(-1, 3, -2, 1);
         world.removeSupport(1, 63, 0);
         List<VoxelCell> route = List.of(cell(0, 0), cell(1, 0), cell(2, 0));
 
-        MiningWorkspaceRouteSuffixPlanner.Result result =
-            MiningWorkspaceRouteSuffixPlanner.plan(world, route, 1);
+        TrailRepairPlanner.Result result =
+            MiningWorkspaceRouteSuffixRepair.plan(world, route, 1);
 
         assertTrue(result.found(), result.failureReason());
         assertEquals(List.of(cell(0, 0), cell(0, -1), cell(1, -1), cell(2, -1), cell(2, 0)),
@@ -44,8 +55,8 @@ class MiningWorkspaceRouteSuffixPlannerTest {
             cell(5, 0)
         );
 
-        MiningWorkspaceRouteSuffixPlanner.Result result =
-            MiningWorkspaceRouteSuffixPlanner.plan(world, route, 3);
+        TrailRepairPlanner.Result result =
+            MiningWorkspaceRouteSuffixRepair.plan(world, route, 3);
 
         assertTrue(result.found(), result.failureReason());
         assertEquals(cell(4, 0), result.rejoinWaypoint());
@@ -67,8 +78,8 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         ));
         List<VoxelCell> route = List.of(cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0));
 
-        MiningWorkspaceRouteSuffixPlanner.Result result =
-            MiningWorkspaceRouteSuffixPlanner.plan(world, route, 1);
+        TrailRepairPlanner.Result result =
+            MiningWorkspaceRouteSuffixRepair.plan(world, route, 1);
 
         assertTrue(result.found(), result.failureReason());
         assertEquals(cell(3, 0), result.rejoinWaypoint());
@@ -82,7 +93,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
     void acceptsReversibleLevelStepUpAndOneBlockStepDownConnectors() {
         TestWorld level = new TestWorld(-1, 3, 60, 68, -2, 1);
         supportPath(level, List.of(cell(0, 0), cell(0, -1), cell(1, -1), cell(2, -1), cell(2, 0)));
-        assertTrue(MiningWorkspaceRouteSuffixPlanner.plan(
+        assertTrue(MiningWorkspaceRouteSuffixRepair.plan(
             level,
             List.of(cell(0, 0), cell(1, 0), cell(2, 0)),
             1
@@ -96,7 +107,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
             new VoxelCell(2, 65, -1),
             new VoxelCell(2, 65, 0)
         ));
-        MiningWorkspaceRouteSuffixPlanner.Result up = MiningWorkspaceRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result up = MiningWorkspaceRouteSuffixRepair.plan(
             stepUp,
             List.of(
                 new VoxelCell(0, 64, 0),
@@ -116,7 +127,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
             new VoxelCell(2, 64, -1),
             new VoxelCell(2, 64, 0)
         ));
-        MiningWorkspaceRouteSuffixPlanner.Result down = MiningWorkspaceRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result down = MiningWorkspaceRouteSuffixRepair.plan(
             stepDown,
             List.of(
                 new VoxelCell(0, 65, 0),
@@ -141,10 +152,10 @@ class MiningWorkspaceRouteSuffixPlannerTest {
             cell(4, 0)
         );
 
-        MiningWorkspaceRouteSuffixPlanner.Result first =
-            MiningWorkspaceRouteSuffixPlanner.plan(world, route, 1);
-        MiningWorkspaceRouteSuffixPlanner.Result second =
-            MiningWorkspaceRouteSuffixPlanner.plan(world, route, 1);
+        TrailRepairPlanner.Result first =
+            MiningWorkspaceRouteSuffixRepair.plan(world, route, 1);
+        TrailRepairPlanner.Result second =
+            MiningWorkspaceRouteSuffixRepair.plan(world, route, 1);
 
         assertTrue(first.found(), first.failureReason());
         assertEquals(2, first.rejoinIndex());
@@ -177,7 +188,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         ));
         assertFailure(
             "no_safe_connector",
-            MiningWorkspaceRouteSuffixPlanner.plan(
+            MiningWorkspaceRouteSuffixRepair.plan(
                 drop,
                 List.of(
                     new VoxelCell(0, 64, 0),
@@ -209,7 +220,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         );
         assertFailure(
             "trail_intersection",
-            MiningWorkspaceRouteSuffixPlanner.plan(intersection, route, 3)
+            MiningWorkspaceRouteSuffixRepair.plan(intersection, route, 3)
         );
     }
 
@@ -231,7 +242,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         ));
         assertFailure(
             "route_cell_limit",
-            MiningWorkspaceRouteSuffixPlanner.plan(
+            MiningWorkspaceRouteSuffixRepair.plan(
                 longRoute,
                 List.of(cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0), cell(4, 0)),
                 1
@@ -241,18 +252,18 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         TestWorld open = levelWorld(-8, 8, -8, 8);
         open.removeSupport(1, 63, 0);
         List<VoxelCell> activeRoute = List.of(cell(0, 0), cell(1, 0), cell(4, 0));
-        MiningWorkspaceRouteSuffixPlanner.Result first =
-            MiningWorkspaceRouteSuffixPlanner.plan(open, activeRoute, 1, 2);
-        MiningWorkspaceRouteSuffixPlanner.Result second =
-            MiningWorkspaceRouteSuffixPlanner.plan(open, activeRoute, 1, 2);
+        TrailRepairPlanner.Result first =
+            TrailRepairPlanner.rejoin(open, activeRoute, 1, null, 2);
+        TrailRepairPlanner.Result second =
+            TrailRepairPlanner.rejoin(open, activeRoute, 1, null, 2);
 
         assertFailure("expanded_budget", first);
         assertEquals(2, first.expandedCells());
         assertEquals(first, second);
-        assertTrue(first.expandedCells() <= MiningWorkspaceRouteSuffixPlanner.MAX_EXPANDED_CELLS);
+        assertTrue(first.expandedCells() <= TrailRepairPlanner.MAX_EXPANDED_CELLS);
     }
 
-    private static MiningWorkspaceRouteSuffixPlanner.Result planWithStartMutation(
+    private static TrailRepairPlanner.Result planWithStartMutation(
         WorldMutation mutation
     ) {
         TestWorld world = basicBypassWorld();
@@ -260,7 +271,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         return basicBypassPlan(world);
     }
 
-    private static MiningWorkspaceRouteSuffixPlanner.Result planWithRejoinMutation(
+    private static TrailRepairPlanner.Result planWithRejoinMutation(
         WorldMutation mutation
     ) {
         TestWorld world = basicBypassWorld();
@@ -268,7 +279,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         return basicBypassPlan(world);
     }
 
-    private static MiningWorkspaceRouteSuffixPlanner.Result planWithBypassMutation(
+    private static TrailRepairPlanner.Result planWithBypassMutation(
         WorldMutation mutation
     ) {
         TestWorld world = basicBypassWorld();
@@ -276,8 +287,8 @@ class MiningWorkspaceRouteSuffixPlannerTest {
         return basicBypassPlan(world);
     }
 
-    private static MiningWorkspaceRouteSuffixPlanner.Result basicBypassPlan(TestWorld world) {
-        return MiningWorkspaceRouteSuffixPlanner.plan(
+    private static TrailRepairPlanner.Result basicBypassPlan(TestWorld world) {
+        return MiningWorkspaceRouteSuffixRepair.plan(
             world,
             List.of(cell(0, 0), cell(1, 0), cell(2, 0)),
             1
@@ -314,7 +325,7 @@ class MiningWorkspaceRouteSuffixPlannerTest {
 
     private static void assertFailure(
         String reason,
-        MiningWorkspaceRouteSuffixPlanner.Result result
+        TrailRepairPlanner.Result result
     ) {
         assertFalse(result.found());
         assertTrue(result.connector().isEmpty());

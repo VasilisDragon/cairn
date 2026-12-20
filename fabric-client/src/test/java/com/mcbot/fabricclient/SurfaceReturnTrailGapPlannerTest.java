@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
@@ -20,13 +21,13 @@ class SurfaceReturnTrailGapPlannerTest {
         VoxelCell start = cell(0, 0);
         VoxelCell goal = cell(1, -1);
 
-        SurfaceReturnTrailGapPlanner.Result first = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result first = TrailRepairPlanner.fillGap(
             world,
             start,
             goal,
             List.of(start)
         );
-        SurfaceReturnTrailGapPlanner.Result second = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result second = TrailRepairPlanner.fillGap(
             world,
             start,
             goal,
@@ -45,7 +46,7 @@ class SurfaceReturnTrailGapPlannerTest {
         level.support(1, 63, 0);
         assertEquals(
             List.of(new VoxelCell(0, 64, 0), new VoxelCell(1, 64, 0)),
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 level,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 64, 0),
@@ -58,7 +59,7 @@ class SurfaceReturnTrailGapPlannerTest {
         stepUp.support(1, 64, 0);
         assertEquals(
             List.of(new VoxelCell(0, 64, 0), new VoxelCell(1, 65, 0)),
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 stepUp,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 65, 0),
@@ -71,7 +72,7 @@ class SurfaceReturnTrailGapPlannerTest {
         stepDown.support(1, 63, 0);
         assertEquals(
             List.of(new VoxelCell(0, 65, 0), new VoxelCell(1, 64, 0)),
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 stepDown,
                 new VoxelCell(0, 65, 0),
                 new VoxelCell(1, 64, 0),
@@ -84,7 +85,7 @@ class SurfaceReturnTrailGapPlannerTest {
         twoBlockDrop.support(1, 61, 0);
         assertFailure(
             "no_safe_connector",
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 twoBlockDrop,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 62, 0),
@@ -106,7 +107,7 @@ class SurfaceReturnTrailGapPlannerTest {
             world.support(cell.x(), cell.y() - 1, cell.z());
         }
 
-        SurfaceReturnTrailGapPlanner.Result result = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result result = TrailRepairPlanner.fillGap(
             world,
             cell(0, 0),
             cell(2, 0),
@@ -147,7 +148,7 @@ class SurfaceReturnTrailGapPlannerTest {
         TestWorld intersection = lineWorld();
         assertFailure(
             "existing_route_intersection",
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 intersection,
                 cell(0, 0),
                 cell(2, 0),
@@ -162,7 +163,7 @@ class SurfaceReturnTrailGapPlannerTest {
         blockedStart.removeSupport(0, 63, 0);
         assertFailure(
             "start_blocked",
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 blockedStart,
                 cell(0, 0),
                 cell(1, 0),
@@ -175,7 +176,7 @@ class SurfaceReturnTrailGapPlannerTest {
         blockedGoal.solid(2, 65, 0);
         assertFailure(
             "goal_blocked",
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 blockedGoal,
                 cell(0, 0),
                 cell(2, 0),
@@ -186,7 +187,7 @@ class SurfaceReturnTrailGapPlannerTest {
         TestWorld far = levelWorld(-1, 8, -1, 1);
         assertFailure(
             "gap_out_of_bounds",
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 far,
                 cell(0, 0),
                 cell(5, 0),
@@ -195,7 +196,7 @@ class SurfaceReturnTrailGapPlannerTest {
         );
         assertFailure(
             "gap_out_of_bounds",
-            SurfaceReturnTrailGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 far,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 67, 0),
@@ -221,24 +222,24 @@ class SurfaceReturnTrailGapPlannerTest {
         for (VoxelCell cell : path) {
             longRoute.support(cell.x(), cell.y() - 1, cell.z());
         }
-        SurfaceReturnTrailGapPlanner.Result limited = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result limited = TrailRepairPlanner.fillGap(
             longRoute,
             path.getFirst(),
             path.getLast(),
             List.of(path.getFirst())
         );
         assertFailure("route_cell_limit", limited);
-        assertTrue(limited.expandedCells() <= SurfaceReturnTrailGapPlanner.MAX_EXPANDED_CELLS);
+        assertTrue(limited.expandedCells() <= TrailRepairPlanner.MAX_EXPANDED_CELLS);
 
         TestWorld open = levelWorld(-8, 8, -8, 8);
-        SurfaceReturnTrailGapPlanner.Result first = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result first = TrailRepairPlanner.fillGap(
             open,
             cell(0, 0),
             cell(4, 0),
             List.of(cell(0, 0)),
             2
         );
-        SurfaceReturnTrailGapPlanner.Result second = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result second = TrailRepairPlanner.fillGap(
             open,
             cell(0, 0),
             cell(4, 0),
@@ -250,8 +251,8 @@ class SurfaceReturnTrailGapPlannerTest {
         assertEquals(first, second);
     }
 
-    private static SurfaceReturnTrailGapPlanner.Result linePlan(TestWorld world) {
-        return SurfaceReturnTrailGapPlanner.plan(
+    private static TrailRepairPlanner.Result linePlan(TestWorld world) {
+        return TrailRepairPlanner.fillGap(
             world,
             cell(0, 0),
             cell(2, 0),
@@ -277,7 +278,7 @@ class SurfaceReturnTrailGapPlannerTest {
 
     private static void assertFailure(
         String reason,
-        SurfaceReturnTrailGapPlanner.Result result
+        TrailRepairPlanner.Result result
     ) {
         assertFalse(result.found());
         assertTrue(result.connector().isEmpty());

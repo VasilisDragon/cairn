@@ -8,6 +8,7 @@ import io.github.vasilisdragon.voxel.ExploreFrontierPlanner;
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
 import io.github.vasilisdragon.voxel.LocalEgressPlanner;
 import io.github.vasilisdragon.voxel.Nav3DRouteDiagnostic;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelAStar;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import io.github.vasilisdragon.voxel.VoxelPerception;
@@ -6909,7 +6910,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 previousObserved = false;
                 continue;
             }
-            if (!SurfaceReturnTrailGapPlanner.safeCell(perception, cell)) {
+            if (!TrailRepairPlanner.safeCell(perception, cell)) {
                 return MissionStoneShaftRoutePreflight.failure(
                     "unsafe_cell",
                     index,
@@ -6917,7 +6918,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 );
             }
             validatedCells++;
-            if (index > 0 && previousObserved && !SurfaceReturnTrailGapPlanner.reversibleStep(
+            if (index > 0 && previousObserved && !TrailRepairPlanner.reversibleStep(
                 perception,
                 route.get(index - 1),
                 cell
@@ -17755,11 +17756,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             client.world,
             source,
             source,
-            MiningWorkspaceRouteSuffixPlanner.MAX_CONNECTOR_CELLS,
-            MiningWorkspaceRouteSuffixPlanner.MAX_VERTICAL_DIFFERENCE
+            TrailRepairPlanner.MAX_CONNECTOR_CELLS,
+            TrailRepairPlanner.MAX_VERTICAL_DIFFERENCE
         );
-        MiningWorkspaceRouteSuffixPlanner.Result plan =
-            MiningWorkspaceRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result plan =
+            MiningWorkspaceRouteSuffixRepair.plan(
                 perception,
                 snapshot.route(),
                 invalidIndex
@@ -21128,11 +21129,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             client.world,
             source,
             source,
-            SurfaceReturnRouteSuffixPlanner.MAX_CONNECTOR_CELLS,
-            SurfaceReturnRouteSuffixPlanner.MAX_VERTICAL_DIFFERENCE
+            TrailRepairPlanner.MAX_CONNECTOR_CELLS,
+            TrailRepairPlanner.MAX_VERTICAL_DIFFERENCE
         );
-        SurfaceReturnRouteSuffixPlanner.Result plan =
-            SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result plan =
+            TrailRepairPlanner.rejoin(
                 perception,
                 snapshot.route(),
                 invalidIndex,

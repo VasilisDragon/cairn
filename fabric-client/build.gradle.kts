@@ -30,7 +30,7 @@ dependencies {
     modImplementation("net.fabricmc:fabric-loader:${property("loader_version")}")
     modImplementation("net.fabricmc.fabric-api:fabric-api:${property("fabric_version")}")
 
-    val voxelPlanner = "io.github.vasilisdragon:voxel-pathfinding:0.3.0"
+    val voxelPlanner = "io.github.vasilisdragon:voxel-pathfinding:0.4.0"
     implementation(voxelPlanner)
     include(voxelPlanner)
 

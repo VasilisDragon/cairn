@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
@@ -20,10 +21,10 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         VoxelCell start = cell(0, 0);
         VoxelCell goal = cell(1, -1);
 
-        MiningWorkspaceBreadcrumbGapPlanner.Result first =
-            MiningWorkspaceBreadcrumbGapPlanner.plan(world, start, goal, List.of(start));
-        MiningWorkspaceBreadcrumbGapPlanner.Result second =
-            MiningWorkspaceBreadcrumbGapPlanner.plan(world, start, goal, List.of(start));
+        TrailRepairPlanner.Result first =
+            TrailRepairPlanner.fillGap(world, start, goal, List.of(start));
+        TrailRepairPlanner.Result second =
+            TrailRepairPlanner.fillGap(world, start, goal, List.of(start));
 
         assertTrue(first.found(), first.failureReason());
         assertEquals(List.of(start, cell(0, -1), goal), first.connector());
@@ -37,7 +38,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         level.support(1, 63, 0);
         assertEquals(
             List.of(new VoxelCell(0, 64, 0), new VoxelCell(1, 64, 0)),
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 level,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 64, 0),
@@ -50,7 +51,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         stepUp.support(1, 64, 0);
         assertEquals(
             List.of(new VoxelCell(0, 64, 0), new VoxelCell(1, 65, 0)),
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 stepUp,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 65, 0),
@@ -63,7 +64,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         stepDown.support(1, 63, 0);
         assertEquals(
             List.of(new VoxelCell(0, 65, 0), new VoxelCell(1, 64, 0)),
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 stepDown,
                 new VoxelCell(0, 65, 0),
                 new VoxelCell(1, 64, 0),
@@ -81,7 +82,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         world.support(2, 63, -1);
         world.support(2, 63, 0);
 
-        MiningWorkspaceBreadcrumbGapPlanner.Result result = MiningWorkspaceBreadcrumbGapPlanner.plan(
+        TrailRepairPlanner.Result result = TrailRepairPlanner.fillGap(
             world, cell(0, 0), cell(2, 0), List.of(cell(0, 0)));
 
         assertTrue(result.found(), result.failureReason());
@@ -98,7 +99,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         drop.support(1, 61, 0);
         assertFailure(
             "no_safe_connector",
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 drop,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 62, 0),
@@ -135,7 +136,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         world.removeSupport(0, 63, 0);
         assertFailure(
             "start_blocked",
-            MiningWorkspaceBreadcrumbGapPlanner.plan(world, cell(0, 0), cell(1, 0), List.of())
+            TrailRepairPlanner.fillGap(world, cell(0, 0), cell(1, 0), List.of())
         );
 
         TestWorld blockedGoal = levelWorld(-1, 3, -1, 1);
@@ -143,18 +144,18 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         blockedGoal.solid(2, 65, 0);
         assertFailure(
             "goal_blocked",
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 blockedGoal, cell(0, 0), cell(2, 0), List.of(cell(0, 0)))
         );
 
         TestWorld far = levelWorld(-1, 8, -1, 1);
         assertFailure(
             "gap_out_of_bounds",
-            MiningWorkspaceBreadcrumbGapPlanner.plan(far, cell(0, 0), cell(5, 0), List.of(cell(0, 0)))
+            TrailRepairPlanner.fillGap(far, cell(0, 0), cell(5, 0), List.of(cell(0, 0)))
         );
         assertFailure(
             "gap_out_of_bounds",
-            MiningWorkspaceBreadcrumbGapPlanner.plan(
+            TrailRepairPlanner.fillGap(
                 far,
                 new VoxelCell(0, 64, 0),
                 new VoxelCell(1, 67, 0),
@@ -170,13 +171,13 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         VoxelCell occupied = cell(1, 0);
         VoxelCell goal = cell(2, 0);
 
-        MiningWorkspaceBreadcrumbGapPlanner.Result result = MiningWorkspaceBreadcrumbGapPlanner.plan(
+        TrailRepairPlanner.Result result = TrailRepairPlanner.fillGap(
             world, start, goal, List.of(occupied, start));
 
         assertFailure("existing_route_intersection", result);
         assertFailure(
             "existing_route_intersection",
-            MiningWorkspaceBreadcrumbGapPlanner.plan(world, start, goal, List.of(goal, start))
+            TrailRepairPlanner.fillGap(world, start, goal, List.of(goal, start))
         );
     }
 
@@ -198,11 +199,11 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
             world.support(cell.x(), cell.y() - 1, cell.z());
         }
 
-        MiningWorkspaceBreadcrumbGapPlanner.Result result = MiningWorkspaceBreadcrumbGapPlanner.plan(
+        TrailRepairPlanner.Result result = TrailRepairPlanner.fillGap(
             world, longPath.getFirst(), longPath.getLast(), List.of(longPath.getFirst()));
 
         assertFailure("route_cell_limit", result);
-        assertTrue(result.expandedCells() <= MiningWorkspaceBreadcrumbGapPlanner.MAX_EXPANDED_CELLS);
+        assertTrue(result.expandedCells() <= TrailRepairPlanner.MAX_EXPANDED_CELLS);
     }
 
     @Test
@@ -211,19 +212,19 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
         VoxelCell start = cell(0, 0);
         VoxelCell goal = cell(4, 0);
 
-        MiningWorkspaceBreadcrumbGapPlanner.Result first =
-            MiningWorkspaceBreadcrumbGapPlanner.plan(world, start, goal, List.of(start), 2);
-        MiningWorkspaceBreadcrumbGapPlanner.Result second =
-            MiningWorkspaceBreadcrumbGapPlanner.plan(world, start, goal, List.of(start), 2);
+        TrailRepairPlanner.Result first =
+            TrailRepairPlanner.fillGap(world, start, goal, List.of(start), 2);
+        TrailRepairPlanner.Result second =
+            TrailRepairPlanner.fillGap(world, start, goal, List.of(start), 2);
 
         assertFailure("expanded_budget", first);
         assertEquals(2, first.expandedCells());
         assertEquals(first, second);
-        assertTrue(first.expandedCells() <= MiningWorkspaceBreadcrumbGapPlanner.MAX_EXPANDED_CELLS);
+        assertTrue(first.expandedCells() <= TrailRepairPlanner.MAX_EXPANDED_CELLS);
     }
 
-    private static MiningWorkspaceBreadcrumbGapPlanner.Result linePlan(TestWorld world) {
-        return MiningWorkspaceBreadcrumbGapPlanner.plan(
+    private static TrailRepairPlanner.Result linePlan(TestWorld world) {
+        return TrailRepairPlanner.fillGap(
             world, cell(0, 0), cell(2, 0), List.of(cell(0, 0)));
     }
 
@@ -245,7 +246,7 @@ class MiningWorkspaceBreadcrumbGapPlannerTest {
 
     private static void assertFailure(
         String reason,
-        MiningWorkspaceBreadcrumbGapPlanner.Result result
+        TrailRepairPlanner.Result result
     ) {
         assertFalse(result.found());
         assertTrue(result.connector().isEmpty());

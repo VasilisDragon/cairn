@@ -1,6 +1,7 @@
 package com.mcbot.fabricclient;
 
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -506,7 +507,7 @@ final class MiningWorkspaceController {
             4
         );
         Predicate<VoxelCell> waypointValidator = cell ->
-            SurfaceReturnTrailGapPlanner.safeCell(perception, cell);
+            TrailRepairPlanner.safeCell(perception, cell);
         boolean currentSafe = waypointValidator.test(feet);
         McbotFabricClient.LookAngles look = shell.lookAnglesToPoint(
             player,
@@ -609,7 +610,7 @@ final class MiningWorkspaceController {
             2
         );
         if (!feet.equals(run.plan.stance())
-            || !SurfaceReturnTrailGapPlanner.safeCell(perception, feet)) {
+            || !TrailRepairPlanner.safeCell(perception, feet)) {
             return reject(effective, run, nowMs, "final_stance_invalidated");
         }
         Vec3d center = new Vec3d(feet.x() + 0.5D, player.getY(), feet.z() + 0.5D);
@@ -981,7 +982,7 @@ final class MiningWorkspaceController {
             || perception == null
             || current == null
             || !groundedAndDry
-            || !SurfaceReturnTrailGapPlanner.safeCell(perception, current)) {
+            || !TrailRepairPlanner.safeCell(perception, current)) {
             return false;
         }
         if (traversed.isEmpty()) {
@@ -1001,14 +1002,14 @@ final class MiningWorkspaceController {
         if (frontier.x() == current.x() && frontier.z() == current.z()) {
             return false;
         }
-        if (SurfaceReturnTrailGapPlanner.reversibleStep(perception, frontier, current)) {
+        if (TrailRepairPlanner.reversibleStep(perception, frontier, current)) {
             traversed.add(currentBlock);
             return true;
         }
         List<VoxelCell> immutableTrail = traversed.stream()
             .map(MiningWorkspaceController::voxel)
             .toList();
-        SurfaceReturnTrailGapPlanner.Result gap = SurfaceReturnTrailGapPlanner.plan(
+        TrailRepairPlanner.Result gap = TrailRepairPlanner.fillGap(
             perception,
             frontier,
             current,

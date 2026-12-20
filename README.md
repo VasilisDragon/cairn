@@ -82,7 +82,7 @@ you want your agent to make.
 | --- | --- | --- |
 | Which ingredients should I spend? | [minecraft-material-planner](https://github.com/VasilisDragon/minecraft-material-planner) · Node.js 22+ | [Make sticks from oak and save the warped planks for a fence](https://github.com/VasilisDragon/minecraft-material-planner/tree/v0.1.0#try-it) |
 | Is a detour worth the extra travel? | [opportunity-route-planner](https://github.com/VasilisDragon/opportunity-route-planner) · Node.js 22+ | [Compare a pickup with the original route](https://github.com/VasilisDragon/opportunity-route-planner/tree/v0.1.0#try-it) |
-| Can I get out of the water here? | [voxel-pathfinding](https://github.com/VasilisDragon/voxel-pathfinding) · Java 21 | [Find a shore with a way out](https://github.com/VasilisDragon/voxel-pathfinding/tree/v0.3.0#find-a-shore-with-a-way-out) |
+| Can I get to shore and find my way back? | [voxel-pathfinding](https://github.com/VasilisDragon/voxel-pathfinding) · Java 21 | [Find a shore with a way out](https://github.com/VasilisDragon/voxel-pathfinding/tree/v0.4.0#find-a-shore-with-a-way-out) or [repair a blocked trail](https://github.com/VasilisDragon/voxel-pathfinding/tree/v0.4.0#repair-a-trail-you-need-to-walk-back) |
 
 **Watch the units when moving between planning and execution.** For 12 oak
 planks from logs, ask `expandCraftingPlan` for **12 output items**. The

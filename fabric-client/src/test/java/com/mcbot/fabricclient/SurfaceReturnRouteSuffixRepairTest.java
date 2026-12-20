@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -139,13 +140,11 @@ class SurfaceReturnRouteSuffixRepairTest {
         List<VoxelCell> active = reversed(canonical);
         ReturnStaircaseTraversalController traversal = new ReturnStaircaseTraversalController();
         assertTrue(traversal.begin(active, active.getFirst(), 100L, 10_000L));
-        List<VoxelCell> connector = List.of(
-            cell(0, 0), cell(0, -1), cell(1, -1), cell(2, -1), cell(2, 0)
+        world.removeSupport(1, 63, 0);
+        TrailRepairPlanner.Result plan = TrailRepairPlanner.rejoin(
+            world, active, traversal.routeSnapshot().waypointIndex()
         );
-        SurfaceReturnRouteSuffixPlanner.Result plan =
-            new SurfaceReturnRouteSuffixPlanner.Result(
-                connector, cell(2, 0), 2, 1, "", 8
-            );
+        assertTrue(plan.found(), plan.failureReason());
         return new Fixture(store, traversal, anchor, canonical, plan);
     }
 
@@ -164,7 +163,7 @@ class SurfaceReturnRouteSuffixRepairTest {
         ReturnStaircaseTraversalController traversal,
         VoxelCell anchor,
         List<VoxelCell> canonical,
-        SurfaceReturnRouteSuffixPlanner.Result plan
+        TrailRepairPlanner.Result plan
     ) {
     }
 }

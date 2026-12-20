@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.vasilisdragon.voxel.LocalEgressPerception;
+import io.github.vasilisdragon.voxel.TrailRepairPlanner;
 import io.github.vasilisdragon.voxel.VoxelCell;
 import java.util.HashSet;
 import java.util.List;
@@ -32,22 +33,22 @@ class SurfaceReturnRouteSuffixPlannerTest {
             new VoxelCell(291, 18, 355)
         );
 
-        SurfaceReturnRouteSuffixPlanner.Result result =
-            SurfaceReturnRouteSuffixPlanner.plan(world, route, 1, world::isProtected);
+        TrailRepairPlanner.Result result =
+            TrailRepairPlanner.rejoin(world, route, 1, world::isProtected);
 
         assertTrue(result.found(), result.failureReason());
         assertEquals(connector, result.connector());
         assertEquals(new VoxelCell(291, 18, 355), result.rejoinWaypoint());
         assertEquals(2, result.rejoinIndex());
         assertEquals(1, result.skippedCells());
-        assertTrue(result.expandedCells() <= SurfaceReturnRouteSuffixPlanner.MAX_EXPANDED_CELLS);
+        assertTrue(result.expandedCells() <= TrailRepairPlanner.MAX_EXPANDED_CELLS);
     }
 
     @Test
     void selectsImmediateAndMidRouteForwardRejoins() {
         TestWorld immediate = levelWorld(-1, 3, -2, 1);
         immediate.removeSupport(1, 63, 0);
-        SurfaceReturnRouteSuffixPlanner.Result first = SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result first = TrailRepairPlanner.rejoin(
             immediate,
             List.of(cell(0, 0), cell(1, 0), cell(2, 0)),
             1
@@ -60,7 +61,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
 
         TestWorld midRoute = levelWorld(-1, 6, -2, 1);
         midRoute.removeSupport(3, 63, 0);
-        SurfaceReturnRouteSuffixPlanner.Result second = SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result second = TrailRepairPlanner.rejoin(
             midRoute,
             List.of(
                 cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0), cell(4, 0), cell(5, 0)
@@ -80,8 +81,8 @@ class SurfaceReturnRouteSuffixPlannerTest {
         supportPath(lateral, List.of(
             cell(0, 0), cell(0, -1), cell(1, -1), cell(2, -1), cell(3, -1), cell(3, 0)
         ));
-        SurfaceReturnRouteSuffixPlanner.Result lateralResult =
-            SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result lateralResult =
+            TrailRepairPlanner.rejoin(
                 lateral,
                 List.of(cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0)),
                 1
@@ -97,7 +98,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
             new VoxelCell(2, 65, -1),
             new VoxelCell(2, 65, 0)
         ));
-        SurfaceReturnRouteSuffixPlanner.Result up = SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result up = TrailRepairPlanner.rejoin(
             stepUp,
             List.of(
                 new VoxelCell(0, 64, 0),
@@ -117,7 +118,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
             new VoxelCell(2, 64, -1),
             new VoxelCell(2, 64, 0)
         ));
-        SurfaceReturnRouteSuffixPlanner.Result down = SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result down = TrailRepairPlanner.rejoin(
             stepDown,
             List.of(
                 new VoxelCell(0, 65, 0),
@@ -138,10 +139,10 @@ class SurfaceReturnRouteSuffixPlannerTest {
             cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0), cell(4, 0)
         );
 
-        SurfaceReturnRouteSuffixPlanner.Result first =
-            SurfaceReturnRouteSuffixPlanner.plan(world, route, 1);
-        SurfaceReturnRouteSuffixPlanner.Result second =
-            SurfaceReturnRouteSuffixPlanner.plan(world, route, 1);
+        TrailRepairPlanner.Result first =
+            TrailRepairPlanner.rejoin(world, route, 1);
+        TrailRepairPlanner.Result second =
+            TrailRepairPlanner.rejoin(world, route, 1);
 
         assertTrue(first.found(), first.failureReason());
         assertEquals(2, first.rejoinIndex());
@@ -170,7 +171,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
         );
         assertFailure(
             "no_forward_rejoin",
-            SurfaceReturnRouteSuffixPlanner.plan(outsideIndexWindow, route, 1)
+            TrailRepairPlanner.rejoin(outsideIndexWindow, route, 1)
         );
     }
 
@@ -195,7 +196,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
 
         assertFailure(
             "no_safe_connector",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 world,
                 List.of(prior, source, invalid, rejoin),
                 2,
@@ -228,7 +229,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
         protectedSupport.workstation(1, 63, -1);
         assertFailure(
             "no_safe_connector",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 protectedSupport,
                 List.of(cell(0, 0), cell(1, 0), cell(2, 0)),
                 1,
@@ -249,7 +250,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
         ));
         assertFailure(
             "no_safe_connector",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 drop,
                 List.of(
                     new VoxelCell(0, 64, 0),
@@ -273,7 +274,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
         ));
         assertFailure(
             "trail_intersection",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 intersection,
                 List.of(
                     cell(1, -1), cell(0, -1), cell(0, 0),
@@ -292,14 +293,14 @@ class SurfaceReturnRouteSuffixPlannerTest {
             cell(2, -2), cell(3, -2), cell(3, -1), cell(3, 0)
         );
         supportPath(exact, eightCells);
-        SurfaceReturnRouteSuffixPlanner.Result accepted =
-            SurfaceReturnRouteSuffixPlanner.plan(
+        TrailRepairPlanner.Result accepted =
+            TrailRepairPlanner.rejoin(
                 exact,
                 List.of(cell(0, 0), cell(1, 0), cell(3, 0)),
                 1
             );
         assertTrue(accepted.found(), accepted.failureReason());
-        assertEquals(SurfaceReturnRouteSuffixPlanner.MAX_CONNECTOR_CELLS,
+        assertEquals(TrailRepairPlanner.MAX_CONNECTOR_CELLS,
             accepted.connector().size());
 
         TestWorld nine = new TestWorld(-1, 5, 60, 68, -4, 1);
@@ -310,7 +311,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
         ));
         assertFailure(
             "route_cell_limit",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 nine,
                 List.of(cell(0, 0), cell(1, 0), cell(2, 0), cell(3, 0), cell(4, 0)),
                 1
@@ -325,7 +326,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
 
         assertFailure(
             "no_forward_rejoin",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 open,
                 List.of(cell(0, 0), cell(1, 0), cell(5, 0)),
                 1
@@ -336,7 +337,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
         supportPath(vertical, List.of(new VoxelCell(0, 64, 0), new VoxelCell(2, 67, 0)));
         assertFailure(
             "no_forward_rejoin",
-            SurfaceReturnRouteSuffixPlanner.plan(
+            TrailRepairPlanner.rejoin(
                 vertical,
                 List.of(
                     new VoxelCell(0, 64, 0),
@@ -348,17 +349,17 @@ class SurfaceReturnRouteSuffixPlannerTest {
         );
 
         List<VoxelCell> route = List.of(cell(0, 0), cell(1, 0), cell(4, 0));
-        SurfaceReturnRouteSuffixPlanner.Result first =
-            SurfaceReturnRouteSuffixPlanner.plan(open, route, 1, 2);
-        SurfaceReturnRouteSuffixPlanner.Result second =
-            SurfaceReturnRouteSuffixPlanner.plan(open, route, 1, 2);
+        TrailRepairPlanner.Result first =
+            TrailRepairPlanner.rejoin(open, route, 1, null, 2);
+        TrailRepairPlanner.Result second =
+            TrailRepairPlanner.rejoin(open, route, 1, null, 2);
         assertFailure("expanded_budget", first);
         assertEquals(2, first.expandedCells());
         assertEquals(first, second);
-        assertTrue(first.expandedCells() <= SurfaceReturnRouteSuffixPlanner.MAX_EXPANDED_CELLS);
+        assertTrue(first.expandedCells() <= TrailRepairPlanner.MAX_EXPANDED_CELLS);
     }
 
-    private static SurfaceReturnRouteSuffixPlanner.Result planWithBypassMutation(
+    private static TrailRepairPlanner.Result planWithBypassMutation(
         WorldMutation mutation
     ) {
         TestWorld world = basicBypassWorld();
@@ -366,8 +367,8 @@ class SurfaceReturnRouteSuffixPlannerTest {
         return basicBypassPlan(world);
     }
 
-    private static SurfaceReturnRouteSuffixPlanner.Result basicBypassPlan(TestWorld world) {
-        return SurfaceReturnRouteSuffixPlanner.plan(
+    private static TrailRepairPlanner.Result basicBypassPlan(TestWorld world) {
+        return TrailRepairPlanner.rejoin(
             world,
             List.of(cell(0, 0), cell(1, 0), cell(2, 0)),
             1,
@@ -401,7 +402,7 @@ class SurfaceReturnRouteSuffixPlannerTest {
 
     private static void assertFailure(
         String reason,
-        SurfaceReturnRouteSuffixPlanner.Result result
+        TrailRepairPlanner.Result result
     ) {
         assertFalse(result.found());
         assertTrue(result.connector().isEmpty());

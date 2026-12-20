@@ -115,11 +115,12 @@ const CAPABILITY_DEFINITIONS = Object.freeze([
   Object.freeze({
     id: 'materials_crafting_smelting',
     category: 'materials',
-    claim: 'Inventory counting, material planning, crafting dependency expansion, storage withdrawal, tool requirements, fuel planning, and runtime-only smelting are deterministic and tested offline.',
+    claim: 'The advisor can request smelt and mine_with_progression. Offline tests cover inventory counting, material and fuel planning, crafting dependencies, storage withdrawal, tool requirements and furnace operations.',
     status: CAPABILITY_STATUSES.OFFLINE_COVERED,
     offlineEvidence: Object.freeze([
       'test/offline/materials.test.js',
       'test/offline/craft_storage_withdrawal.test.js',
+      'test/offline/skill_schema.test.js',
       'test/offline/smelt_skill.test.js',
       'test/offline/mine_with_progression_skill.test.js',
     ]),

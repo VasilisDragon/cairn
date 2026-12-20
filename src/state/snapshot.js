@@ -722,7 +722,9 @@ export function buildSnapshot(bot, ctx = {}) {
     nearbyHostiles: nearbyHostiles(bot, radius, hostileCap),
     activeEffects: effects.effects,
     ...(effects.error ? { activeEffectsStatus: { ok: false, reason: `active effects unavailable: ${effects.error}` } } : {}),
-    ...(recentDamage.pressure && Number(recentDamage.pressure.totalDamage) > 0 ? { recentDamage: recentDamage.pressure } : {}),
+    // An observed zero distinguishes an expired damage window from an unavailable reader.
+    ...(Number.isFinite(recentDamage.pressure?.totalDamage) && recentDamage.pressure.totalDamage >= 0
+      ? { recentDamage: recentDamage.pressure } : {}),
     ...(recentDamage.error ? { recentDamageStatus: { ok: false, reason: `recent damage unavailable: ${recentDamage.error}` } } : {}),
     ...(events.events.length > 0 ? { recentEvents: events.events } : {}),
     ...(events.error ? { recentEventsStatus: { ok: false, reason: `recent events unavailable: ${events.error}` } } : {}),

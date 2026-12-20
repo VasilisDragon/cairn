@@ -60,11 +60,23 @@ export function userPromptReplan(goal, snapshot, lastFailure, remainingQueue) {
   }));
 }
 
+// Validation errors can echo a long skill name or field from the rejected reply.
+function repairSnippet(text) {
+  if (typeof text !== 'string' || text.length <= 3000) return text;
+  const head = text.slice(0, 2200);
+  const tail = text.slice(-600);
+  const omitted = text.length - head.length - tail.length;
+  return `${head}\n...[trimmed ${omitted} chars]...\n${tail}`;
+}
+
 /** When DeepSeek returns malformed JSON or an invalid plan, re-ask with the error. */
-export function userPromptRepair(prev, errorReason) {
+export function userPromptRepair(prev, errorReason, { goal } = {}) {
+  const previousResponse = repairSnippet(prev);
   return JSON.stringify({
-    previousResponse: prev,
-    error: errorReason,
+    goal: goal === undefined ? undefined : sanitizeAdvisorValue(goal).value,
+    previousResponse,
+    previousResponseTruncated: previousResponse !== prev,
+    error: repairSnippet(errorReason),
     request: 'Your previous response was rejected. Re-emit a valid JSON object {"plan": [...]} per the schema.',
   });
 }

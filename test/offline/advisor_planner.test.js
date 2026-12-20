@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   initialPlanMessages,
   plan,
+  repairMessages,
+  replan,
   replanMessages,
   setLlmCall,
   validatePlannerResponse,
@@ -158,9 +160,47 @@ test('advisor planner sends sanitized context envelopes and repairs malformed JS
     assert.doesNotThrow(() => JSON.stringify(firstUser));
 
     const repairUser = JSON.parse(calls[1][1].content);
+    assert.equal(repairUser.goal, firstUser.goal);
     assert.equal(repairUser.previousResponse, 'not json');
+    assert.equal(repairUser.previousResponseTruncated, false);
     assert.match(repairUser.error, /^JSON parse:/);
   } finally {
     setLlmCall(null);
   }
+});
+
+test('replan retries keep the sanitized goal and only the latest rejected reply', async (t) => {
+  const goal = 'make an iron pickaxe ' + 'in this area '.repeat(200);
+  const oversized = '{"plan":[' + 'x'.repeat(12_000) + 'unfinished';
+  const replies = [oversized, '{"steps":[]}', '{"plan":[{"skill":"observe","params":{}}]}'];
+  const users = [];
+  setLlmCall(async ([, user]) => {
+    users.push(JSON.parse(user.content));
+    return replies.shift();
+  });
+  t.after(() => setLlmCall(null));
+
+  const result = await replan(goal, snapshot(), { skill: 'collect', reason: 'no targets' }, []);
+  assert.equal(result.ok, true);
+  assert.equal(users.length, 3);
+  const [first, malformed, wrongShape] = users;
+  assert.ok(first.goal.length < goal.length);
+  assert.equal(malformed.goal, first.goal);
+  assert.equal(malformed.previousResponseTruncated, true);
+  assert.ok(malformed.previousResponse.length <= 3000);
+  assert.ok(malformed.previousResponse.startsWith('{"plan":['));
+  assert.match(malformed.previousResponse, /trimmed \d+ chars/);
+  assert.ok(malformed.previousResponse.endsWith('unfinished'));
+  assert.equal(wrongShape.goal, first.goal);
+  assert.equal(wrongShape.previousResponse, '{"steps":[]}');
+  assert.equal(wrongShape.previousResponseTruncated, false);
+  assert.match(wrongShape.error, /missing "plan" array/);
+});
+
+test('repair bounds validation errors that repeat a rejected skill name', () => {
+  const raw = JSON.stringify({ plan: [{ skill: 'x'.repeat(12_000), params: {} }] });
+  const { reason } = validatePlannerResponse(raw);
+  const repair = JSON.parse(repairMessages(raw, reason)[1].content);
+  assert.match(repair.error, /unknown skill/);
+  assert.ok(repair.error.length <= 3000);
 });

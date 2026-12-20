@@ -40,8 +40,8 @@ export function replanMessages(goal, snapshot, lastFailure, remainingQueue) {
   return plannerMessages(userPromptReplan(goal, snapshot, lastFailure, remainingQueue));
 }
 
-export function repairMessages(prev, errorReason) {
-  return plannerMessages(userPromptRepair(prev, errorReason));
+export function repairMessages(prev, errorReason, options) {
+  return plannerMessages(userPromptRepair(prev, errorReason, options));
 }
 
 export function validatePlannerResponse(raw) {
@@ -61,7 +61,7 @@ export function validatePlannerResponse(raw) {
   return { ok: true, plan: ex.plan, raw };
 }
 
-async function planLoop({ initialUserMsg, label }) {
+async function planLoop({ goal, initialUserMsg, label }) {
   const [sys, initialUser] = plannerMessages(initialUserMsg);
   let userMsg = initialUser;
   const retries = config.advisor.maxPlanRetries ?? 2;
@@ -81,7 +81,7 @@ async function planLoop({ initialUserMsg, label }) {
       const repairReason = validated.stage === 'schema'
         ? `Schema validation: ${validated.reason} (at index ${validated.badIndex})`
         : validated.reason;
-      userMsg = repairMessages(raw, repairReason)[1];
+      userMsg = repairMessages(raw, repairReason, { goal })[1];
       continue;
     }
     log.advisor.info('plan.accepted', { label, attempt, steps: validated.plan.length, plan: validated.plan });
@@ -93,6 +93,7 @@ async function planLoop({ initialUserMsg, label }) {
 
 export async function plan(goal, snapshot) {
   return planLoop({
+    goal,
     initialUserMsg: userPromptInitial(goal, snapshot),
     label: 'initial',
   });
@@ -100,6 +101,7 @@ export async function plan(goal, snapshot) {
 
 export async function replan(goal, snapshot, lastFailure, remainingQueue) {
   return planLoop({
+    goal,
     initialUserMsg: userPromptReplan(goal, snapshot, lastFailure, remainingQueue),
     label: 'replan',
   });

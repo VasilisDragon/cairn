@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import config from '../../src/config.js';
 import { SkillExecutor } from '../../src/executor/queue.js';
 import interrupts from '../../src/reactive/interrupts.js';
-import { SKILL_REGISTRY } from '../../src/skills/index.js';
+import { SKILLS, SKILL_REGISTRY } from '../../src/skills/index.js';
 
 function makeBot() {
   return {
@@ -90,6 +90,45 @@ test('executor converts a hung skill into a terminal timeout failure', async (t)
   assert.equal(failures[0].result.reason, 'skill threw: skill timed out');
   assert.equal(executor.queue.length, 0);
   assert.equal(bot.pathfinderOwner.controller, null);
+});
+
+test('progression gets its full schema timeout and invalid overrides fall back to the executor deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const bot = makeBot();
+  const executor = new SkillExecutor(bot);
+  const progression = SKILLS.mine_with_progression;
+  const originalTimeout = progression.timeoutMs;
+  const lastReleasedAt = interrupts.lastReleasedAt;
+  t.after(() => {
+    executor.dispose();
+    progression.timeoutMs = originalTimeout;
+    interrupts.lastReleasedAt = lastReleasedAt;
+  });
+  interrupts.lastReleasedAt = 0;
+  const mine = t.mock.method(SKILL_REGISTRY, 'mine_with_progression', async () => new Promise(() => {}));
+
+  const defaultMs = config.executor.skillTimeoutMs;
+  assert.equal(originalTimeout, 360000);
+  for (const [override, deadline] of [
+    [originalTimeout, originalTimeout],
+    [0, defaultMs],
+    [1.5, defaultMs],
+    ['360000', defaultMs],
+    [2 ** 31, defaultMs],
+  ]) {
+    progression.timeoutMs = override;
+    executor.enqueue({ skill: 'mine_with_progression', params: { ores: ['iron_ore'], count: 1 } });
+    const running = executor.runUntilDone();
+    await waitImmediate();
+    const { signal } = mine.mock.calls.at(-1).arguments[2];
+    assert.equal(signal, bot.pathfinderOwner.controller.signal);
+    t.mock.timers.tick(deadline - 1);
+    assert.equal(signal.aborted, false, `early abort for ${JSON.stringify(override)}`);
+    t.mock.timers.tick(1);
+    assert.equal(signal.reason, 'skill timed out', `missing abort for ${JSON.stringify(override)}`);
+    await running;
+    assert.equal(bot.pathfinderOwner.controller, null);
+  }
 });
 
 test('executor aborts the in-flight skill signal when a skill times out', async (t) => {

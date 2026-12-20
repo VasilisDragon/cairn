@@ -3,7 +3,7 @@ import { Vec3 } from 'vec3';
 
 import buildSnapshot from '../state/snapshot.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
-import { clonePositionPlain, toVec3 } from '../state/positions.js';
+import { clonePositionPlain, mergePositionKeys, toVec3 } from '../state/positions.js';
 import {
   authorizeBlockBreak,
   revokeWorldActionAnchor,
@@ -11,6 +11,7 @@ import {
 import {
   awaitCollectBlock,
   awaitGoalReached,
+  awaitGroundedStableForDig,
   configurePathingMovements,
   pathingFailureReason,
   stabilizeVerticalPosition,
@@ -67,7 +68,7 @@ export async function run(bot, params = {}, ctx = {}) {
     return failed(bot, ctx, 'stopOnExposedBlock is only supported while descending, not with returnToSurface');
   }
   if (wantsReturnToSurface) {
-    const prepared = prepareReturnState(s);
+    const prepared = prepareReturnState(s, ctx.runtimeContext?.shaftEscape, bot.game?.dimension);
     if (!prepared.ok) return failed(bot, ctx, prepared.reason);
   }
 
@@ -174,7 +175,7 @@ export async function run(bot, params = {}, ctx = {}) {
         const exposed = scanAdjacentForExposedBlock(bot, exit, direction, stopOnExposedBlock);
         if (exposed) {
           const escapeTrail = [...s.escapeTrail];
-          publishEscapeTrailProtection(ctx, escapeTrail);
+          publishEscapeTrailProtection(ctx, escapeTrail, bot.game?.dimension);
           return {
             ok: true,
             reason: `exposed target block ${exposed.name} at (${formatHazardPosition(exposed.position)})`,
@@ -194,7 +195,7 @@ export async function run(bot, params = {}, ctx = {}) {
 
     const exitPosition = currentFeet(bot);
     const escapeTrail = [...s.escapeTrail];
-    publishEscapeTrailProtection(ctx, escapeTrail);
+    publishEscapeTrailProtection(ctx, escapeTrail, bot.game?.dimension);
     return {
       ok: true,
       reason: `excavated staircase shaft to y=${exitPosition.y}`,
@@ -217,7 +218,19 @@ function shouldStabilizeBeforeDescent(bot, s) {
   return !continuity.ok;
 }
 
-function prepareReturnState(s) {
+function prepareReturnState(s, active, dimension) {
+  // A separate queued return has fresh call state. Progression can instead
+  // supply the descent's own state, including a partially completed shaft.
+  if (s.returningTrail && s.returningTrail !== active?.trail) {
+    return { ok: false, reason: 'shaft trail changed during return' };
+  }
+  if (active) {
+    if (active.dimension !== dimension) return { ok: false, reason: 'shaft belongs to another dimension' };
+    if (!s.escapeTrail?.length) {
+      s.returningTrail = active.trail;
+      s.escapeTrail = normalizeTrail(active.trail);
+    }
+  }
   if (!Array.isArray(s.escapeTrail) || s.escapeTrail.length === 0) {
     return { ok: false, reason: 'returnToSurface requires a recorded escapeTrail' };
   }
@@ -254,6 +267,7 @@ function initializeState(bot, s, direction, targetY, maxDepth, hazardScanDepth) 
 
 function resetExcavationState(s, entry, direction, targetY, maxDepth, hazardScanDepth) {
   s.initialized = true;
+  delete s.returningTrail;
   s.entryPosition = entry;
   s.escapeTrail = [entry];
   s.steps = 0;
@@ -585,21 +599,30 @@ function ensureCurrentStep(bot, s, direction) {
 
 async function returnToSurface(bot, ctx, s, ownerToken) {
   const trail = normalizeTrail(s.escapeTrail);
+  const active = ctx.runtimeContext?.shaftEscape;
   const current = currentFeet(bot);
-  let index = trail.length - 1;
-  if (positionsEqual(current, trail[index])) index -= 1;
+  const onTrail = trail.findIndex(cell => positionsEqual(current, cell));
+  let index = onTrail < 0 ? trail.length - 1 : onTrail - 1;
 
   let returnSteps = 0;
   for (; index >= 0; index -= 1) {
-    const walked = await walkTo(bot, ctx, centerPosition(trail[index]), ownerToken);
+    const walked = await walkTo(bot, ctx, centerPosition(trail[index]), ownerToken, { phase: 'excavate_shaft.return' });
     if (walked.preempted || !walked.ok) return walked;
     returnSteps += 1;
   }
 
+  const landed = await awaitGroundedStableForDig(bot, ctx.signal, { timeoutMs: DIG_GROUND_WAIT_MS, stableGroundMs: 100 });
+  if (landed.preempted || ctx.signal?.aborted) return preempted(bot, ctx, 'reactive preempt during shaft return');
+  if (!landed.ok || !positionsEqual(currentFeet(bot), s.entryPosition)
+    || (active && (active.dimension !== bot.game?.dimension || active !== ctx.runtimeContext.shaftEscape))) {
+    return failed(bot, ctx, 'shaft return missed the entry');
+  }
   s.phase = 'returned';
   s.returnedToSurface = true;
   const exitPosition = currentFeet(bot);
-  clearEscapeTrailProtection(ctx);
+  if (active && active.trail.length === trail.length && active.trail.every((cell, i) => positionsEqual(cell, trail[i]))) {
+    clearEscapeTrailProtection(ctx.runtimeContext, active);
+  }
   return {
     ok: true,
     reason: `returned to shaft entry at ${formatBlock(exitPosition)}`,
@@ -775,7 +798,7 @@ async function walkTo(bot, ctx, position, ownerToken, options = {}) {
       allowSprinting: false,
     });
     if (!movementConfig.ok) return failed(bot, ctx, `${movementConfig.reason}: ${errorMessage(movementConfig.error)}`);
-    if (phase === 'excavate_shaft.staging') {
+    if (phase === 'excavate_shaft.staging' || phase === 'excavate_shaft.return') {
       movementConfig.movements.canDig = false;
       movementConfig.movements.allow1by1towers = false;
       movementConfig.movements.scafoldingBlocks = [];
@@ -901,14 +924,24 @@ export function protectedPositionsForEscapeTrail(escapeTrail = []) {
   return protectedPositions;
 }
 
-function publishEscapeTrailProtection(ctx, escapeTrail) {
-  if (!ctx?.runtimeContext || typeof ctx.runtimeContext !== 'object') return;
-  ctx.runtimeContext.collectProtectedPositions = protectedPositionsForEscapeTrail(escapeTrail);
+function publishEscapeTrailProtection(ctx, escapeTrail, dimension) {
+  const runtime = ctx.runtimeContext;
+  if (!runtime || typeof runtime !== 'object') return;
+  if (runtime.shaftEscape) clearEscapeTrailProtection(runtime, runtime.shaftEscape);
+  const previous = runtime.collectProtectedPositions;
+  const positions = mergePositionKeys(previous, protectedPositionsForEscapeTrail(escapeTrail));
+  runtime.shaftEscape = { trail: normalizeTrail(escapeTrail), dimension, positions, previous };
+  runtime.collectProtectedPositions = positions;
 }
 
-function clearEscapeTrailProtection(ctx) {
-  if (!ctx?.runtimeContext || typeof ctx.runtimeContext !== 'object') return;
-  delete ctx.runtimeContext.collectProtectedPositions;
+function clearEscapeTrailProtection(runtime, active) {
+  if (runtime.shaftEscape !== active) return;
+  delete runtime.shaftEscape;
+  // A spread invocation context can still hold the old set after returning.
+  active.positions.clear();
+  if (runtime.collectProtectedPositions !== active.positions) return;
+  if (active.previous === undefined) delete runtime.collectProtectedPositions;
+  else runtime.collectProtectedPositions = active.previous;
 }
 
 function positionsEqual(a, b) {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
+import { SkillExecutor } from '../../src/executor/queue.js';
 
 import {
   protectedPositionsForEscapeTrail,
@@ -833,6 +834,79 @@ test('excavate_shaft clears runtime collect protection after returning to surfac
 
   assert.equal(returned.ok, true);
   assert.equal(Object.hasOwn(runtimeContext, 'collectProtectedPositions'), false);
+});
+
+test('queued mining skips a stair support until a separate return reaches the surface', async (t) => {
+  const support = new Vec3(0, 62, -1);
+  const spare = new Vec3(-2, 63, -2);
+  const callerBlock = new Vec3(-1, 62, -2);
+  const ores = [support, spare, callerBlock];
+  const mined = [];
+  const bot = makeBot({
+    blocks: Object.fromEntries(ores.map(p => [key(p), 'coal_ore'])),
+    afterDig({ target }) {
+      if (target.name === 'coal_ore') mined.push(key(target.position));
+    },
+  });
+  bot.registry = { blocksByName: { coal_ore: { id: 1, name: 'coal_ore' } } };
+  bot.findBlocks = () => ores.filter(p => bot.blockAt(p).name === 'coal_ore');
+  bot.inventory.items = () => mined.length ? [{ name: 'coal', count: mined.length }] : [];
+  bot.collectBlock.movements = { exclusionAreasStep: [], exclusionAreasBreak: [], exclusionAreasPlace: [] };
+  bot.pathfinderOwner = {
+    isIdle: () => true,
+    bindSkillSignal() {},
+    unbindSkillSignal() {},
+    acquire: () => ({ token: {}, release() {} }),
+  };
+  const callerPositions = new Set([key(callerBlock)]);
+  const runtimeContext = { collectProtectedPositions: callerPositions };
+  const executor = new SkillExecutor(bot, { context: runtimeContext });
+  t.after(() => executor.dispose());
+  const results = [];
+  executor.on('skill:result', ({ result }) => results.push(result));
+  const mine = { skill: 'mine_until', params: { ores: ['coal_ore'], count: 1 } };
+  executor.enqueue([
+    { skill: 'excavate_shaft', params: { targetY: 62 } },
+    mine,
+    { skill: 'excavate_shaft', params: { targetY: 62, returnToSurface: true } },
+    mine,
+  ]);
+  await executor.runUntilDone();
+
+  for (const result of results) assert.equal(result.ok, true, result.reason);
+  assert.equal(results.length, 4);
+  assert.deepEqual(results[2].exitPosition, results[0].entryPosition);
+  assert.deepEqual(mined, [key(spare), key(support)]);
+  assert.deepEqual(runtimeContext.collectProtectedPositions, new Set([key(callerBlock)]));
+});
+
+test('an interrupted return keeps the trail and resumes from the last reached stair', async () => {
+  const callerPositions = [new Vec3(0, 63, 0), new Vec3(9, 63, 9)];
+  const runtimeContext = { collectProtectedPositions: callerPositions };
+  const bot = makeBot();
+  const controller = new AbortController();
+  const descend = { targetY: 61 };
+  const ascend = { ...descend, returnToSurface: true };
+  const start = await runExcavateShaft(bot, descend, ctx(undefined, {}, { runtimeContext }));
+  assert.equal(start.ok, true);
+  const trail = runtimeContext.collectProtectedPositions;
+  assert.ok(trail.has('0,60,-3'));
+  assert.ok(trail.has('9,63,9'));
+
+  bot.records.walks.length = 0;
+  const walk = bot.pathfinder.goto;
+  bot.pathfinder.goto = async goal => {
+    await walk(goal);
+    controller.abort('reactive-preempt');
+  };
+  const interrupted = await runExcavateShaft(bot, ascend, ctx(controller.signal, {}, { runtimeContext }));
+  assert.equal(interrupted.preempted, true);
+  assert.ok(runtimeContext.collectProtectedPositions.has('0,60,-3'));
+  bot.pathfinder.goto = walk;
+  const resumed = await runExcavateShaft(bot, ascend, ctx(undefined, {}, { runtimeContext }));
+  assert.equal(resumed.ok, true);
+  assert.deepEqual(bot.records.walks.map(key), ['0,62,-2', '0,63,-1', '0,64,0']);
+  assert.equal(runtimeContext.collectProtectedPositions, callerPositions);
 });
 
 test('protectedPositionsForEscapeTrail protects trail feet and support blocks', () => {

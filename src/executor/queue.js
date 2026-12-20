@@ -29,7 +29,7 @@
 import { EventEmitter } from 'node:events';
 import config from '../config.js';
 import log from '../logger.js';
-import { SKILL_REGISTRY, validateSkillCall } from '../skills/index.js';
+import { SKILLS, SKILL_REGISTRY, validateSkillCall } from '../skills/index.js';
 import interrupts from '../reactive/interrupts.js';
 
 export class SkillExecutor extends EventEmitter {
@@ -340,12 +340,18 @@ export class SkillExecutor extends EventEmitter {
 
         const resumeMarker = Object.keys(call._state).length > 0 ? ' (resume)' : '';
         const executorState = updateExecutorCallState(call, Date.now());
+        const override = SKILLS[call.skill]?.timeoutMs;
+        // Node clamps delays beyond the signed 32-bit timer range to 1 ms.
+        const timeoutMs = Number.isInteger(override) && override > 0 && override <= 2_147_483_647
+          ? override
+          : config.executor.skillTimeoutMs;
         log.executor.info('skill.invoke', {
           skill: call.skill,
           params: call.params,
           queueLeft: this.queue.length - 1,
           resume: !!resumeMarker,
           attempt: executorState.attempts,
+          timeoutMs,
         });
         this._recordEvent('skill.start', {
           skill: call.skill,
@@ -364,12 +370,14 @@ export class SkillExecutor extends EventEmitter {
           result = await withTimeout(
             fn(this.bot, call.params || {}, {
               ...extraContext,
+              // Nested skills need the live runtime even when each call gets a fresh state.
+              runtimeContext: extraContext?.runtimeContext ?? extraContext,
               currentSubtask: this.currentSubtask,
               remainingQueue: this.queue.slice(1),
               signal: controller.signal,
               callState: call._state,
             }),
-            config.executor.skillTimeoutMs,
+            timeoutMs,
             'skill timed out',
             () => abortSkillController(controller, 'skill timed out'),
             (late) => logLateSkillTimeout(call, late),

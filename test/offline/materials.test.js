@@ -3,58 +3,14 @@ import assert from 'node:assert/strict';
 import mcDataLoader from 'minecraft-data';
 
 import {
-  buildRecipeBook,
-  canSatisfy,
-  countItems,
   expandCraftingPlan,
-  findNearestStorageWithItem,
-  missingItems,
   planMiningFieldKit,
   planMiningToolProgression,
-  planSmeltingFuel,
-  planSmeltingJob,
   planToolForBlock,
-  planMaterialFulfillment,
   readBotInventoryCounts,
-  recipeRequirements,
-  toolRequirementsForBlock,
 } from '../../src/state/materials.js';
 
 const registry = mcDataLoader('1.21.4');
-
-function item(name, count) {
-  return { name, count };
-}
-
-function pos(x, y, z) {
-  return { x, y, z };
-}
-
-function recipe(id, resultName, resultCount, ingredients) {
-  return {
-    id,
-    result: { id: registry.itemsByName[resultName].id, count: resultCount },
-    ingredients: ingredients.map(([name, count]) => ({ id: registry.itemsByName[name].id, count })),
-  };
-}
-
-test('item counting and shortfall helpers normalize deterministic count records', () => {
-  const inventory = countItems([
-    item('oak_log', 2),
-    item('stick', 1),
-    item('oak_log', 3),
-    item('air', 0),
-  ]);
-
-  assert.deepEqual(inventory, { oak_log: 5, stick: 1 });
-  assert.deepEqual(missingItems({ oak_log: 6, stick: 1 }, inventory), { oak_log: 1 });
-  assert.deepEqual(canSatisfy({ oak_log: 5 }, inventory), {
-    ok: true,
-    required: { oak_log: 5 },
-    available: { oak_log: 5, stick: 1 },
-    missing: {},
-  });
-});
 
 test('inventory reader reports unavailable bot inventory without throwing', () => {
   const result = readBotInventoryCounts({
@@ -72,185 +28,15 @@ test('inventory reader reports unavailable bot inventory without throwing', () =
   });
 });
 
-test('nearest storage lookup and fulfillment plan use deterministic distance order', () => {
-  const storages = [
-    { id: 'far', position: pos(10, 64, 0), items: [item('oak_log', 3)] },
-    { id: 'near', position: pos(2, 64, 0), items: [item('oak_log', 2), item('stick', 4)] },
-  ];
-
-  const nearest = findNearestStorageWithItem(storages, 'oak_log', pos(0, 64, 0));
-  const plan = planMaterialFulfillment({
-    requirements: { oak_log: 6, stick: 2 },
-    inventory: [item('oak_log', 1)],
-    storages,
-    from: pos(0, 64, 0),
+test('the planner uses matching planks across bot inventory stacks', () => {
+  const { inventory } = readBotInventoryCounts({
+    inventory: { items: () => [{ name: 'oak_planks', count: 3 }, { name: 'oak_planks', count: 1 }] },
   });
-
-  assert.equal(nearest.storageId, 'near');
-  assert.equal(nearest.count, 2);
-  assert.equal(nearest.distance, 2);
-  assert.equal(plan.ok, true);
-  assert.deepEqual(plan.missingAfterInventory, { oak_log: 5, stick: 2 });
-  assert.deepEqual(plan.withdrawals.map((w) => `${w.storageId}:${w.item}:${w.count}`), [
-    'near:oak_log:2',
-    'far:oak_log:3',
-    'near:stick:2',
-  ]);
-});
-
-test('recipe requirements parse recipe ingredients and delta costs', () => {
-  const plankRecipe = recipe('oak_planks_from_log', 'oak_planks', 4, [['oak_log', 1]]);
-  const deltaRecipe = {
-    id: 'delta_stick',
-    result: { id: registry.itemsByName.stick.id, count: 4 },
-    delta: [
-      { id: registry.itemsByName.oak_planks.id, count: -2 },
-      { id: registry.itemsByName.stick.id, count: 4 },
-    ],
-  };
-
-  assert.deepEqual(recipeRequirements(plankRecipe, registry), { oak_log: 1 });
-  assert.deepEqual(recipeRequirements(deltaRecipe, registry), { oak_planks: 2 });
-});
-
-test('recipe requirements do not double-count prismarine shape and delta inputs', () => {
-  const ids = {
-    cobblestone: registry.itemsByName.cobblestone.id,
-    oak_planks: registry.itemsByName.oak_planks.id,
-    stick: registry.itemsByName.stick.id,
-    stone_pickaxe: registry.itemsByName.stone_pickaxe.id,
-  };
-  const empty = { id: -1, count: 1 };
-  const stonePickaxeRecipe = {
-    result: { id: ids.stone_pickaxe, count: 1 },
-    inShape: [
-      [{ id: ids.cobblestone, count: 1 }, { id: ids.cobblestone, count: 1 }, { id: ids.cobblestone, count: 1 }],
-      [empty, { id: ids.stick, count: 1 }, empty],
-      [empty, { id: ids.stick, count: 1 }, empty],
-    ],
-    delta: [
-      { id: ids.cobblestone, count: -3 },
-      { id: ids.stick, count: -2 },
-      { id: ids.stone_pickaxe, count: 1 },
-    ],
-  };
-  const stickRecipe = {
-    result: { id: ids.stick, count: 4 },
-    inShape: [
-      [{ id: ids.oak_planks, count: 1 }],
-      [{ id: ids.oak_planks, count: 1 }],
-    ],
-    delta: [
-      { id: ids.oak_planks, count: -2 },
-      { id: ids.stick, count: 4 },
-    ],
-  };
-
-  assert.deepEqual(recipeRequirements(stonePickaxeRecipe, registry), { cobblestone: 3, stick: 2 });
-  assert.deepEqual(recipeRequirements(stickRecipe, registry), { oak_planks: 2 });
-});
-
-test('crafting dependency expansion reports missing raw materials', () => {
-  const recipes = [
-    recipe('oak_planks_from_log', 'oak_planks', 4, [['oak_log', 1]]),
-    recipe('stick_from_planks', 'stick', 4, [['oak_planks', 2]]),
-    recipe('wooden_pickaxe', 'wooden_pickaxe', 1, [['oak_planks', 3], ['stick', 2]]),
-  ];
-  const plan = expandCraftingPlan(
-    { name: 'wooden_pickaxe', count: 1 },
-    {
-      inventory: { oak_log: 1 },
-      recipeBook: buildRecipeBook(recipes, registry),
-      registry,
-    }
-  );
-
-  assert.equal(plan.ok, false);
-  assert.deepEqual(plan.missing, { oak_log: 1 });
-  assert.deepEqual(plan.craftPlan.map((step) => `${step.item}:${step.times}`), [
-    'oak_planks:1',
-    'oak_planks:1',
-    'stick:1',
-    'wooden_pickaxe:1',
-  ]);
-});
-
-test('crafting dependency expansion succeeds when inventory can satisfy recursive recipes', () => {
-  const recipes = [
-    recipe('oak_planks_from_log', 'oak_planks', 4, [['oak_log', 1]]),
-    recipe('stick_from_planks', 'stick', 4, [['oak_planks', 2]]),
-  ];
-  const plan = expandCraftingPlan(
-    { name: 'stick', count: 8 },
-    {
-      inventory: { oak_log: 1 },
-      recipes,
-      registry,
-    }
-  );
+  const plan = expandCraftingPlan({ name: 'crafting_table' }, { inventory, registry });
 
   assert.equal(plan.ok, true);
-  assert.deepEqual(plan.missing, {});
-  assert.deepEqual(plan.craftPlan.map((step) => `${step.item}:${step.times}`), [
-    'oak_planks:1',
-    'stick:2',
-  ]);
+  assert.deepEqual(plan.craftPlan.map(step => step.requires), [{ oak_planks: 4 }]);
   assert.deepEqual(plan.remaining, {});
-});
-
-test('tool requirement planning distinguishes harvest requirements from preferred tools', () => {
-  const stone = toolRequirementsForBlock('stone', registry);
-  const dirt = toolRequirementsForBlock('dirt', registry);
-  const diamondOreWithStone = planToolForBlock('diamond_ore', { stone_pickaxe: 1 }, registry);
-  const diamondOreWithIron = planToolForBlock('diamond_ore', { stone_pickaxe: 1, iron_pickaxe: 1 }, registry);
-
-  assert.equal(stone.ok, true);
-  assert.equal(stone.toolKind, 'pickaxe');
-  assert.equal(stone.requiresTool, true);
-  assert.ok(stone.harvestTools.includes('wooden_pickaxe'));
-  assert.equal(dirt.ok, true);
-  assert.equal(dirt.toolKind, 'shovel');
-  assert.equal(dirt.requiresTool, false);
-  assert.equal(diamondOreWithStone.ok, false);
-  assert.equal(diamondOreWithStone.canHarvest, false);
-  assert.ok(diamondOreWithStone.missingTools.includes('iron_pickaxe'));
-  assert.equal(diamondOreWithIron.ok, true);
-  assert.equal(diamondOreWithIron.selectedTool, 'iron_pickaxe');
-});
-
-test('smelting fuel planner chooses deterministic sufficient fuel with low overburn', () => {
-  const plan = planSmeltingFuel({
-    itemCount: 9,
-    inventory: { coal: 1, oak_planks: 1, stick: 4 },
-  });
-
-  assert.equal(plan.ok, true);
-  assert.equal(plan.requiredTicks, 1800);
-  assert.equal(plan.totalTicks, 1800);
-  assert.equal(plan.excessTicks, 0);
-  assert.deepEqual(plan.plan, [
-    { item: 'coal', count: 1, burnTicks: 1600, totalTicks: 1600 },
-    { item: 'stick', count: 2, burnTicks: 100, totalTicks: 200 },
-  ]);
-});
-
-test('smelting job reports missing inputs and fuel separately', () => {
-  const plan = planSmeltingJob({
-    input: 'raw_iron',
-    output: 'iron_ingot',
-    count: 3,
-    inventory: { raw_iron: 2, stick: 2 },
-  });
-
-  assert.equal(plan.ok, false);
-  assert.deepEqual(plan.missingInputs, { raw_iron: 1 });
-  assert.equal(plan.fuelPlan.ok, false);
-  assert.equal(plan.fuelPlan.requiredTicks, 600);
-  assert.equal(plan.fuelPlan.totalTicks, 200);
-  assert.equal(plan.fuelPlan.missingTicks, 400);
-  assert.deepEqual(plan.fuelPlan.plan, [
-    { item: 'stick', count: 2, burnTicks: 100, totalTicks: 200 },
-  ]);
 });
 
 test('mining tool progression plans iron upgrade before blocked gold and diamond targets', () => {

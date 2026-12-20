@@ -8,7 +8,7 @@ import { Vec3 } from 'vec3';
 import config from '../config.js';
 import buildSnapshot from '../state/snapshot.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
-import { fuelTicksForItem, readBotInventoryCounts } from '../state/materials.js';
+import { readBotInventoryCounts, selectFurnaceFuel } from '../state/materials.js';
 import { authorizeWorkstationAccess } from '../state/world_action_authorization.js';
 import {
   awaitGoalReached,
@@ -87,8 +87,17 @@ export async function run(bot, params, ctx) {
   }
 
   if (!s.fuelName) {
-    const fuel = selectFuel(bot, params.fuel, count, ctx);
-    if (fuel.preempted || !fuel.ok) return { ...fuel, state: buildSnapshot(bot, ctx) };
+    if (params.fuel && !itemTypeFor(bot, params.fuel)) return failed(bot, ctx, `unknown fuel item "${params.fuel}"`);
+    const inventory = readBotInventoryCounts(bot);
+    if (!inventory.ok) return failed(bot, ctx, `inventory unavailable during smelt fuel planning: ${inventory.error}`);
+    const fuel = selectFurnaceFuel({
+      inventory: inventory.inventory,
+      input: inputName,
+      inputCount: inputPreflightNeeded,
+      count,
+      fuel: params.fuel,
+    });
+    if (!fuel.ok) return failed(bot, ctx, fuel.reason);
     s.fuelName = fuel.item;
     s.fuelNeeded = fuel.count;
   }
@@ -222,40 +231,6 @@ async function walkToFurnace(bot, ctx, token, position, worldModel) {
   if (reached.kind === 'preempted') return { preempted: true, reason: 'reactive preempt during smelt walk' };
   if (reached.kind !== 'reached') return { ok: false, reason: `walk to furnace: ${pathingFailureReason(reached)}` };
   return { ok: true };
-}
-
-function selectFuel(bot, requestedFuel, count, ctx) {
-  if (requestedFuel) {
-    const fuelItem = itemTypeFor(bot, requestedFuel);
-    if (!fuelItem) return { ok: false, reason: `unknown fuel item "${requestedFuel}"` };
-    const burnTicks = fuelTicksForItem(requestedFuel);
-    if (burnTicks <= 0) return { ok: false, reason: `item "${requestedFuel}" is not supported smelting fuel` };
-    const needed = Math.ceil((count * 200) / burnTicks);
-    const available = inventoryCount(bot, requestedFuel);
-    if (!available.ok) return { ok: false, reason: `inventory unavailable during smelt fuel planning: ${available.error}` };
-    if (available.count < needed) return { ok: false, reason: `missing smelt fuel ${requestedFuel}: need ${needed}, have ${available.count}` };
-    return { ok: true, item: requestedFuel, count: needed, burnTicks };
-  }
-
-  const inventory = readBotInventoryCounts(bot);
-  if (!inventory.ok) return { ok: false, reason: `inventory unavailable during smelt fuel planning: ${inventory.error}` };
-  const requiredTicks = count * 200;
-  const options = Object.entries(inventory.inventory)
-    .map(([name, available]) => ({ name, available, burnTicks: fuelTicksForItem(name) }))
-    .filter((fuel) => fuel.available > 0 && fuel.burnTicks > 0)
-    .map((fuel) => ({
-      ...fuel,
-      count: Math.ceil(requiredTicks / fuel.burnTicks),
-    }))
-    .filter((fuel) => fuel.count <= fuel.available)
-    .sort((a, b) => (
-      (a.count * a.burnTicks - requiredTicks) - (b.count * b.burnTicks - requiredTicks) ||
-      a.count - b.count ||
-      a.name.localeCompare(b.name)
-    ));
-  const selected = options[0];
-  if (!selected) return { ok: false, reason: `missing smelt fuel: need ${requiredTicks} burn ticks` };
-  return { ok: true, item: selected.name, count: selected.count, burnTicks: selected.burnTicks };
 }
 
 function inspectFurnaceSlots(furnace, opts) {

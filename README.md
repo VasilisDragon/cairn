@@ -491,6 +491,10 @@ mission attempts. It never asks the advisor to plan from another location.
 - **Survival plugins:** mineflayer-auto-eat, mineflayer-pvp,
   mineflayer-tool, mineflayer-armor-manager
 - **Tasks:** mineflayer-collectblock
+- **Crafting and materials:** [minecraft-material-planner](https://github.com/VasilisDragon/minecraft-material-planner)
+  handles recipe selection, ingredient costs, storage withdrawals, harvest tools
+  and fuel estimates. Cairn manages inventory reads, mining progression and
+  in-game actions.
 - **LLM:** DeepSeek via OpenAI-compatible client (`openai` npm package);
   default model `deepseek-v4-pro`
 - **Game data:** minecraft-data (with local dig-time corrections at

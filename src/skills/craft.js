@@ -16,10 +16,12 @@ import buildSnapshot from '../state/snapshot.js';
 import { awaitBotChunksReady } from '../control/chunk_ready.js';
 import {
   missingItems,
+  multiplyCounts,
   planMaterialFulfillment,
   readBotInventoryCounts,
   recipeOutput,
   recipeRequirements,
+  selectRecipeForInventory,
 } from '../state/materials.js';
 import { filterAccessibleStorage } from '../state/world_model.js';
 import {
@@ -593,82 +595,6 @@ function selectRecipeForCurrentInventory(bot, recipes, craftCount) {
   const inventory = readBotInventoryCounts(bot);
   if (!inventory.ok) return recipes?.[0] || null;
   return selectRecipeForInventory(recipes, bot.registry, inventory.inventory, craftCount) || recipes?.[0] || null;
-}
-
-function selectRecipeForInventory(recipes, registry, inventory, craftCount = 1) {
-  if (!Array.isArray(recipes) || recipes.length === 0) return null;
-  const count = Number(craftCount ?? 1);
-  const multiplier = Number.isFinite(count) && count > 0 ? count : 1;
-  return [...recipes].sort((a, b) => compareRecipeFit(
-    recipeFitScore(a, registry, inventory, multiplier),
-    recipeFitScore(b, registry, inventory, multiplier),
-  ))[0] || null;
-}
-
-function compareRecipeFit(a, b) {
-  return a.unmet - b.unmet
-    || a.directMissing - b.directMissing
-    || b.directAvailable - a.directAvailable
-    || a.derivedMissing - b.derivedMissing
-    || b.stickYield - a.stickYield
-    || a.key.localeCompare(b.key);
-}
-
-function recipeFitScore(recipe, registry, inventory = {}, craftCount = 1) {
-  const output = recipeOutput(recipe, registry);
-  const requirements = multiplyCounts(recipeRequirements(recipe, registry), craftCount);
-  let unmet = 0;
-  let directMissing = 0;
-  let derivedMissing = 0;
-  let directAvailable = 0;
-  for (const [name, required] of Object.entries(requirements)) {
-    const have = Math.max(0, Number(inventory[name] || 0));
-    directAvailable += Math.min(required, have);
-    const deficit = Math.max(0, required - have);
-    directMissing += deficit;
-    if (deficit <= 0) continue;
-    const derived = Math.min(deficit, derivedIngredientSupport(name, inventory));
-    derivedMissing += Math.max(0, deficit - derived);
-    unmet += Math.max(0, deficit - derived);
-  }
-  return {
-    unmet,
-    directMissing,
-    derivedMissing,
-    directAvailable,
-    stickYield: output?.name === 'stick' ? output.count : 0,
-    key: recipeKey(recipe, registry, output),
-  };
-}
-
-function derivedIngredientSupport(name, inventory = {}) {
-  if (!isWoodPlanksName(name)) return 0;
-  return woodSourcesForPlanks(name)
-    .reduce((sum, source) => sum + Math.max(0, Number(inventory[source] || 0)) * 4, 0);
-}
-
-function isWoodPlanksName(name) {
-  return String(name || '').endsWith('_planks');
-}
-
-function woodSourcesForPlanks(name) {
-  const text = String(name || '');
-  if (!text.endsWith('_planks')) return [];
-  const base = text.slice(0, -'_planks'.length);
-  if (base === 'crimson' || base === 'warped') return [`${base}_stem`, `${base}_hyphae`];
-  return [`${base}_log`, `${base}_wood`];
-}
-
-function recipeKey(recipe, registry, output) {
-  return String(recipe?.id || recipe?.name || `${output?.name || 'unknown'}:${JSON.stringify(recipeRequirements(recipe, registry))}`);
-}
-
-function multiplyCounts(counts, times) {
-  const out = {};
-  const n = Number(times ?? 1);
-  const multiplier = Number.isFinite(n) && n > 0 ? n : 1;
-  for (const [name, count] of Object.entries(counts || {})) out[name] = count * multiplier;
-  return out;
 }
 
 function formatCounts(counts) {

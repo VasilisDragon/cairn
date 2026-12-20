@@ -1,0 +1,75 @@
+{
+  "A": {
+    "protocol": "original",
+    "blocksAtJump": 2,
+    "spawnMs": -567,
+    "airborneTickOffset": null,
+    "airborneMs": null,
+    "removalMs": 99,
+    "riseAtRemoval": 0.7,
+    "expiryMs": 25377,
+    "notGroundedRejection": true,
+    "rejectionMs": 154,
+    "client": {
+      "atMs": 394,
+      "carried": 26,
+      "damage": 2
+    },
+    "disposition": "frozen_mechanism_reproduced"
+  },
+  "B": {
+    "protocol": "v3",
+    "blocksAtJump": 1,
+    "spawnMs": -142,
+    "airborneTickOffset": 1,
+    "airborneMs": 68,
+    "removalMs": 95,
+    "riseAtRemoval": 0.42,
+    "expiryMs": 26916,
+    "notGroundedRejection": true,
+    "rejectionMs": null,
+    "client": {
+      "atMs": 1502,
+      "carried": 24,
+      "damage": 1
+    },
+    "disposition": "exact_final_inventory_or_tool_damage",
+    "requiredCarried": 25,
+    "savedWorld": {
+      "carried": 24,
+      "dropped": 1,
+      "stoneMined": 1,
+      "damage": 1
+    }
+  },
+  "C": {
+    "protocol": "v3",
+    "blocksAtJump": 1,
+    "spawnMs": -151,
+    "airborneTickOffset": 1,
+    "airborneMs": 88,
+    "removalMs": 121,
+    "riseAtRemoval": 0.42,
+    "expiryMs": 26485,
+    "notGroundedRejection": false,
+    "rejectionMs": null,
+    "client": {
+      "atMs": 1276,
+      "carried": 25,
+      "damage": 1
+    },
+    "disposition": "independent_watchdog_trigger",
+    "resumedGrounded": true,
+    "initialServer": {
+      "carried": 24,
+      "damage": 0,
+      "dropped": 0,
+      "stoneMined": 0
+    },
+    "terminalServer": null,
+    "spawnReceiptMs": 190,
+    "removalReceiptMs": 577,
+    "readerFailure": "landing_mutation_receipt_late",
+    "appliedCommands": 31
+  }
+}

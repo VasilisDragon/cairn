@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 
 import { run as runMineUntil } from '../../src/skills/mine_until.js';
+import { AdvisorAgent } from '../../src/advisor/agent.js';
+import { userPromptReplan } from '../../src/advisor/prompts.js';
+import { SkillExecutor } from '../../src/executor/queue.js';
+import { PathfinderOwner } from '../../src/control/pathfinder.js';
 import { posKey } from '../../src/skills/_pathing.js';
 
 const BLOCK_IDS = Object.freeze({
@@ -151,6 +156,31 @@ test('mine_until mines visible ore targets in requested priority order', async (
   assert.deepEqual(result.minedBlocks, { coal_ore: 1, iron_ore: 1 });
   assert.deepEqual(harness.collected.map((entry) => entry.name), ['coal_ore', 'iron_ore']);
   assert.deepEqual(harness.inventory, { coal: 1, raw_iron: 1 });
+});
+
+test('a buried ore failure reaches the next advisor prompt with the measured depth', async (t) => {
+  const harness = makeMiningHarness([{ name: 'iron_ore', position: pos(3, 48, 0) }]);
+  const bot = Object.assign(new EventEmitter(), harness.bot);
+  bot.pathfinderOwner = new PathfinderOwner(bot);
+  const executor = new SkillExecutor(bot);
+  t.after(() => executor.dispose());
+  const call = { skill: 'mine_until', params: { ores: ['iron_ore'], count: 1, maxDistance: 32 } };
+  let prompt;
+  const agent = new AdvisorAgent(bot, executor, {
+    plan: async () => ({ ok: true, plan: [call] }),
+    replan: async (goal, snapshot, failure, remaining) => {
+      prompt = JSON.parse(userPromptReplan(goal, snapshot, failure, remaining));
+      return { ok: false, reason: 'no alternative' };
+    },
+  });
+
+  const result = await agent.pursue('look for iron');
+  assert.equal(result.ok, false);
+  assert.equal(agent.replans, 1);
+  assert.equal(prompt.lastFailure.skill, call.skill);
+  assert.deepEqual(prompt.lastFailure.diagnostic, {
+    suggestion: 'shaft_mining', candidatesFound: 1, deepestOreY: 48, surfaceY: 64, searchRadius: 32,
+  });
 });
 
 test('mine_until tries other ores before reporting buried targets and honors a deliberate retry', async () => {

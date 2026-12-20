@@ -62,6 +62,15 @@ export class AdvisorAgent {
       let failureSeen = null;
       const onFailure = ({ call, result }) => {
         failureSeen = { skill: call.skill, params: call.params, reason: result.reason };
+        // Keep the depth readings that the human-readable failure reason omits.
+        const diagnostic = result.diagnostic;
+        if (diagnostic?.suggestion === 'shaft_mining') {
+          const readings = { suggestion: diagnostic.suggestion };
+          for (const key of ['candidatesFound', 'deepestOreY', 'deepestStoneY', 'surfaceY', 'searchRadius']) {
+            if (Number.isFinite(diagnostic[key])) readings[key] = diagnostic[key];
+          }
+          failureSeen.diagnostic = readings;
+        }
       };
       const listener = addQueueFailureListener(this.executor, onFailure, goal);
       if (!listener.ok) {

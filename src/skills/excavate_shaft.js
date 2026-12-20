@@ -11,9 +11,11 @@ import {
 import {
   awaitCollectBlock,
   awaitGoalReached,
+  awaitGroundedStableForDig,
   configurePathingMovements,
   pathingFailureReason,
   stabilizeVerticalPosition,
+  supportUnderPosition,
 } from './_pathing.js';
 import { acquirePathfinder, releasePathfinder, setPathfinderGoal } from './_ownership.js';
 
@@ -25,6 +27,8 @@ const DEFAULT_HAZARD_SCAN_DEPTH = 3;
 const DEFAULT_DIG_TIMEOUT_MS = 30000;
 const DEFAULT_WALK_TIMEOUT_MS = 45000;
 const DEFAULT_STAGE_WALK_TIMEOUT_MS = 12000;
+const DESCEND_SETTLE_WAIT_MS = 2500;
+const DESCEND_STABLE_GROUND_MS = 100;
 const SHAFT_START_SEARCH_RADIUS = 7;
 const SHAFT_START_VERTICAL_SEARCH_RADIUS = 2;
 const SHAFT_START_FORWARD_CLEARANCE = 3;
@@ -82,6 +86,11 @@ export async function run(bot, params = {}, ctx = {}) {
       return await returnToSurface(bot, ctx, s, acq?.token);
     }
 
+    // Do not turn an interrupted, off-course landing into a fresh shaft entry.
+    if (s.phase === 'descend' && s.currentStep && s.targetY === targetY && s.direction === requestedDirection
+      && !currentMatchesStepResumePosition(currentFeet(bot), s.currentStep)) {
+      return landingFailure(bot, ctx, s.currentStep.down);
+    }
     const wasFreshStart = !s.initialized || !inspectExcavationContinuity(s, currentFeet(bot)).ok;
     if (shouldStabilizeBeforeDescent(bot, s)) {
       const stabilized = await stabilizeVerticalPosition(bot, ctx, {
@@ -125,7 +134,8 @@ export async function run(bot, params = {}, ctx = {}) {
 
     initializeState(bot, s, requestedDirection, targetY, maxDepth, hazardScanDepth);
 
-    while (currentFeet(bot).y > targetY) {
+    // The last step can still be pending at targetY after a reactive interrupt.
+    while (s.phase === 'descend' || currentFeet(bot).y > targetY) {
       if (s.steps >= s.maxDepth) {
         return {
           ok: false,
@@ -166,11 +176,29 @@ export async function run(bot, params = {}, ctx = {}) {
       }
 
       if (s.phase === 'descend') {
-        const descended = await walkTo(bot, ctx, step.descend, acq?.token);
-        if (descended.preempted || !descended.ok) return descended;
+        if (!positionsEqual(currentFeet(bot), step.down)) {
+          // Digging or a reactive interruption can invalidate the earlier hazard scan.
+          if (!hasLandingSupport(bot, step.descend)) {
+            return failed(bot, ctx, `shaft descent refused at ${formatBlock(step.down)}: missing safe support`);
+          }
+          const descended = await walkTo(bot, ctx, step.descend, acq?.token, { exactBlock: true });
+          if (descended.preempted || !descended.ok) return descended;
+        }
+        // A pathfinder goal can complete while the player is still falling.
+        // Require the intended cell and its floor for the entire stable interval.
+        const settled = await awaitGroundedStableForDig(bot, ctx.signal, {
+          timeoutMs: DESCEND_SETTLE_WAIT_MS,
+          stableGroundMs: DESCEND_STABLE_GROUND_MS,
+          checkFooting: () => positionsEqual(currentFeet(bot), step.down)
+            && !bot.entity.isInLava && hasLandingSupport(bot, bot.entity.position),
+        });
+        if (settled.preempted || ctx.signal?.aborted) return preempted(bot, ctx, 'reactive preempt during shaft landing');
+        if (!settled.ok) return landingFailure(bot, ctx, step.down);
         s.steps += 1;
         const exit = currentFeet(bot);
         s.escapeTrail.push(exit);
+        s.currentStep = null;
+        s.phase = 'digHead';
         const exposed = scanAdjacentForExposedBlock(bot, exit, direction, stopOnExposedBlock);
         if (exposed) {
           const escapeTrail = [...s.escapeTrail];
@@ -187,8 +215,6 @@ export async function run(bot, params = {}, ctx = {}) {
             escapeTrail,
           };
         }
-        s.currentStep = null;
-        s.phase = 'digHead';
       }
     }
 
@@ -563,10 +589,21 @@ function blockFeetPosition(position) {
   };
 }
 
-function supportUnderPosition(position) {
-  const feet = blockFeetPosition(position);
-  if (!feet) return null;
-  return { x: feet.x, y: feet.y - 1, z: feet.z };
+function hasLandingSupport(bot, position) {
+  const support = supportUnderPosition(position);
+  if (!support) return false;
+  const { block } = queryBlock(bot, support);
+  return Boolean(block?.name && block.boundingBox === 'block' && isSolidSupport(block));
+}
+
+function landingFailure(bot, ctx, expected) {
+  const position = currentFeet(bot);
+  return {
+    ...failed(bot, ctx, `shaft descend failed to settle at ${formatBlock(expected)} (position=${formatBlock(position)})`),
+    phase: 'post-descend',
+    expected,
+    position,
+  };
 }
 
 function ensureCurrentStep(bot, s, direction) {
@@ -763,8 +800,11 @@ async function digBlock(bot, ctx, position, label, ownerToken, allowStraightDown
 
 async function walkTo(bot, ctx, position, ownerToken, options = {}) {
   if (ctx.signal?.aborted) return preempted(bot, ctx, 'pre-aborted');
-  if (typeof pfGoals.GoalNear !== 'function') return failed(bot, ctx, 'pathfinder GoalNear unavailable during excavate_shaft');
-  const goal = new pfGoals.GoalNear(position.x, position.y, position.z, 0.25);
+  const Goal = options.exactBlock ? pfGoals.GoalBlock : pfGoals.GoalNear;
+  if (typeof Goal !== 'function') return failed(bot, ctx, 'pathfinder goal unavailable during excavate_shaft');
+  const goal = options.exactBlock
+    ? new Goal(position.x, position.y, position.z)
+    : new Goal(position.x, position.y, position.z, 0.25);
   const timeoutMs = positiveInteger(options.timeoutMs, DEFAULT_WALK_TIMEOUT_MS);
   const phase = options.phase || 'excavate_shaft';
 

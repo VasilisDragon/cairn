@@ -138,6 +138,54 @@ test('advisor plan validation rejects known wrong item ids with repair hints', (
   }
 });
 
+test('advisor mining hints identify the plan step and the wrong ore or craft entry', () => {
+  const cases = [
+    [{ ores: ['iron_ore', 'diamond_ore', ' Lapis '] }, /ores\[2\].*"lapis_ore".*"deepslate_lapis_ore"/],
+    [{ ores: ['lapis_lazuli_ore'] }, /ores\[0\].*"lapis_ore"/],
+    [{ ores: ['irons'] }, /ores\[0\].*"iron_ore".*"deepslate_iron_ore"/],
+    [{ ores: ['raw_copper'] }, /ores\[0\].*"copper_ore"/],
+    [{ ores: ['coal'] }, /ores\[0\].*"coal_ore"/],
+    [{ optionalCrafts: ['stick', 'pickaxes'] }, /optionalCrafts\[1\].*"iron_pickaxe".*"diamond_pickaxe"/],
+    [{ optionalCrafts: ['sticks'] }, /optionalCrafts\[0\].*"stick"/],
+  ];
+  for (const [params, hint] of cases) {
+    const plan = [
+      { skill: 'collect', params: { block: 'coal', count: 1 } },
+      { skill: 'mine_with_progression', params: { ores: ['iron_ore'], count: 1, ...params } },
+    ];
+    assert.deepEqual(validatePlan(plan), { ok: true });
+    const result = validateAdvisorPlan(plan);
+    assert.equal(result.ok, false);
+    assert.equal(result.badIndex, 1);
+    assert.match(result.reason, /^mine_with_progression\.params\./);
+    assert.match(result.reason, hint);
+  }
+});
+
+test('advisor mining hints leave registry checks to the runtime and preserve schema errors', () => {
+  const call = {
+    skill: 'mine_with_progression',
+    params: {
+      ores: ['lapis_ore', 'deepslate_lapis_ore', 'ancient_debris', 'custom_ore'],
+      optionalCrafts: ['iron_pickaxe', 'diamond_pickaxe'],
+      count: 1,
+    },
+  };
+  assert.deepEqual(validateAdvisorPlan([call]), { ok: true });
+
+  for (const params of [
+    { ores: [] },
+    { ores: 'iron' },
+    { ores: ['iron', 1] },
+    { ores: ['iron'], optionalCrafts: ['pickaxes', null] },
+  ]) {
+    const plan = [{ skill: 'mine_with_progression', params: { count: 1, ...params } }];
+    const base = validatePlan(plan);
+    assert.equal(base.ok, false);
+    assert.deepEqual(validateAdvisorPlan(plan), base);
+  }
+});
+
 test('advisor skill contract and prompt exclude runtime-only skills', () => {
   const contract = advisorSkillContract();
   const promptSchema = skillSchemaForPrompt();

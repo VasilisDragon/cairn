@@ -15,7 +15,7 @@ import buildSnapshot from '../state/snapshot.js';
 import { getAdvisorCostSnapshot as getAdvisorCostSnapshotFn } from './deepseek.js';
 import { itemChainProgressIndex, parseItemChainGoal, validateItemChainGoalCompletion } from './item_goal.js';
 import { plan as planFn, replan as replanFn } from './planner.js';
-import { validatePlanActivation as validatePlanActivationFn } from './plan_guard.js';
+import { unsafeSnapshotReasons, validatePlanActivation as validatePlanActivationFn } from './plan_guard.js';
 
 export class AdvisorAgent {
   constructor(bot, executor, opts = {}) {
@@ -39,9 +39,19 @@ export class AdvisorAgent {
     const itemsByName = this.bot?.registry?.itemsByName ?? minecraftData(config.minecraft.version)?.itemsByName;
     const itemGoal = parseItemChainGoal(goal, itemsByName);
     let snapshot = this._buildSnapshot();
+    const idlePlanFeedback = (plan) => {
+      if (!itemGoal || unsafeSnapshotReasons(snapshot, this.activationGuardOptions).length) return null;
+      const completion = this._checkInventory(goal, itemGoal);
+      if (completion.ok || completion.inventoryUnavailable) return null;
+      // The world may have changed while the advisor was answering. Leave
+      // stale and survival-only replies to the normal activation gate.
+      const activation = this._checkPlanState(plan, snapshot);
+      if (!activation.ok || activation.safetyReasons?.length) return null;
+      return `The target ${itemGoal.item} is incomplete (${completion.have}/${itemGoal.count}). Include a skill that advances the goal.`;
+    };
     let planResult;
     try {
-      planResult = await this.plan(goal, snapshot);
+      planResult = await this.plan(goal, snapshot, { idlePlanFeedback });
     } catch (err) {
       const reason = errorMessage(err);
       log.advisor.error('goal.plan-error', { goal, err: reason });
@@ -123,7 +133,7 @@ export class AdvisorAgent {
       snapshot = this._buildSnapshot();
       const remaining = [...this.executor.queue];
       try {
-        planResult = await this.replan(goal, snapshot, failureSeen, remaining);
+        planResult = await this.replan(goal, snapshot, failureSeen, remaining, { idlePlanFeedback });
       } catch (err) {
         const reason = errorMessage(err);
         log.advisor.error('goal.replan-error', { goal, err: reason, attempt: this.replans });
@@ -145,12 +155,15 @@ export class AdvisorAgent {
     return validateItemChainGoalCompletion(goal, { inventory: inventory.items }, itemGoal);
   }
 
-  _validateActivation(goal, plan, proposedFromSnapshot, itemGoal) {
-    const currentSnapshot = this._buildSnapshot();
-    let activation = this.validatePlanActivation(plan, currentSnapshot, {
+  _checkPlanState(plan, proposedFromSnapshot) {
+    return this.validatePlanActivation(plan, this._buildSnapshot(), {
       ...this.activationGuardOptions,
       proposedFromSnapshot,
     });
+  }
+
+  _validateActivation(goal, plan, proposedFromSnapshot, itemGoal) {
+    let activation = this._checkPlanState(plan, proposedFromSnapshot);
     if (activation.ok && itemGoal && !activation.safetyReasons?.length && itemChainProgressIndex(plan) === -1) {
       const completion = this._checkInventory(goal, itemGoal);
       if (!completion.ok) {

@@ -173,6 +173,68 @@ test('mocked advisor e2e repairs malformed initial response before executor acti
   });
 });
 
+test('advisor repairs idle item plans before activation on both initial and replacement plans', async () => {
+  const goal = 'collect two oak logs';
+  const collect = { skill: 'collect', params: { block: 'oak_log', count: 1 } };
+  const idle = '{"plan":[{"skill":"observe","params":{}}]}';
+  const work = JSON.stringify({ plan: [collect] });
+  await withMockedLlm(['{"plan":[]}', work, idle, work], async (calls) => {
+    const bot = makeBot();
+    const stacks = [];
+    bot.inventory.items = () => stacks;
+    const executor = new FakeExecutor(async () => {
+      stacks.push({ name: 'oak_log', count: 1 });
+    });
+    const agent = new AdvisorAgent(bot, executor, { buildSnapshot: () => safeSnapshot(), maxReplans: 1 });
+
+    const result = await agent.pursue(goal);
+    assert.equal(result.ok, true);
+    assert.equal(result.replans, 1);
+    assert.deepEqual(executor.enqueued, [[collect], [collect]]);
+    assert.equal(calls.length, 4);
+    const users = calls.map(([, user]) => JSON.parse(user.content));
+    assert.ok(users.every((user) => user.goal === goal));
+    assert.match(users[1].error, /oak_log.*0\/2/);
+    assert.equal(users[2].lastFailure.skill, 'goal_completion');
+    assert.equal(users[3].previousResponse, idle);
+    assert.match(users[3].error, /oak_log.*1\/2/);
+  });
+});
+
+test('idle item responses share the malformed response retry budget', async () => {
+  await withMockedLlm(['bad json', '{"plan":[]}', '{"plan":[]}'], async (calls) => {
+    const executor = new FakeExecutor();
+    const agent = new AdvisorAgent(makeBot(), executor, { buildSnapshot: () => safeSnapshot() });
+    const result = await agent.pursue('collect an oak log');
+    assert.equal(result.ok, false);
+    assert.equal(calls.length, 3);
+    assert.match(result.reason, /invalid output 3 times/);
+    assert.equal(executor.clears, 0);
+  });
+});
+
+test('idle replies are left to activation when a shortage is uncertain or survival takes priority', async () => {
+  const idle = '{"plan":[{"skill":"observe","params":{}}]}';
+  const run = (goal, items, health = 20, after = health) => withMockedLlm([idle], async (calls) => {
+    const bot = makeBot();
+    bot.inventory.items = items;
+    const agent = new AdvisorAgent(bot, new FakeExecutor(), {
+      buildSnapshot: () => safeSnapshot({ inventory: [], health: calls.length ? after : health }),
+      maxReplans: 0,
+    });
+    const result = await agent.pursue(goal);
+    assert.equal(calls.length, 1);
+    return result;
+  });
+  const goal = 'collect an oak log';
+  assert.ok((await run(goal, () => [{ name: 'oak_log', count: 1 }])).ok);
+  assert.ok((await run('get back to camp', () => [])).ok);
+  assert.ok((await run('collect an oak log then deposit it', () => [])).ok);
+  assert.match((await run(goal, () => { throw new Error('offline'); })).reason, /inventory unavailable/);
+  assert.match((await run(goal, () => [], 5)).reason, /gave up after 1 re-plans/);
+  assert.match((await run(goal, () => [], 20, 5)).reason, /stale plan activation/);
+});
+
 test('mocked advisor e2e rejects stale accepted plans before enqueueing', async () => {
   const collectPlan = [{ skill: 'collect', params: { block: 'oak_log', count: 1 } }];
   await withMockedLlm([

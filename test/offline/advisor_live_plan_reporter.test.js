@@ -516,6 +516,11 @@ test('advisor live-plan report persists LLM finish telemetry and max-token hits'
   assert.equal(report.advisorCalls[1].chars, 512);
   assert.equal(report.advisorCalls[1].maxTokens, 2048);
   assert.equal(report.advisorCalls[1].maxTokensHit, false);
+
+  updateAdvisorLivePlanReportFromRecord(report, { evt: 'plan.no-progress', reason: 'observe only' });
+  assert.equal(report.advisorCalls[1].schemaValidation, 'rejected');
+  assert.equal(report.advisorCalls[1].rejectionStage, 'plan.no-progress');
+  assert.equal(report.planner.schemaValid, false);
 });
 
 test('advisor live-plan item-chain goal can complete from final inventory without hostile induction', () => {

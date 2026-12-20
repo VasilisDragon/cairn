@@ -12,6 +12,7 @@
     "check": "node --env-file=./config/low-impact-node.env --v8-pool-size=1 --import ./scripts/resource-lock-bootstrap.js scripts/check-js.js",
     "test:unit": "node scripts/run-offline-tests.js",
     "test:offline": "npm run test:unit",
+    "test:research": "node --test --test-concurrency=1 \"research/**/*.test.mjs\"",
     "test:det": "node --env-file=./config/low-impact-node.env --v8-pool-size=1 --import ./scripts/resource-lock-bootstrap.js scripts/deterministic-eval.js",
     "test:grep": "node scripts/check-pathfinder-writes.js",
     "test:live": "node --env-file=./config/low-impact-node.env --v8-pool-size=1 --import ./scripts/resource-lock-bootstrap.js scripts/live-suite.js",

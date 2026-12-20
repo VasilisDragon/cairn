@@ -54,9 +54,18 @@ logs cleared and a nearby spawn point.
 For new live trials, pass a separate `--evidence` path to the case runner
 to keep the archived examples intact.
 
-## Other reports
+## What can I reproduce?
 
-Top-level files (advisor calibration, plugin telemetry, fishing/mining
-soak captures, death recovery, capture-guard) are infrastructure proofs
-from earlier phases. Each is self-contained; the canonical acceptance
-claims live in the phase-prefixed subdirectories.
+The [first-call replay](advisor-first-call-replay.md) and
+[F3 replay](advisor-f3-replay.md) summarize historical checks. Their
+original response files stayed private. A fresh checkout can inspect the
+outcomes but cannot replay those calls. The fishing, mining and recovery
+captures also describe earlier server sessions.
+
+For a replay with the inputs included, try [six saved strategy replies](../research/strategy/README.md#six-case-strategy-replay).
+The [research guide](../research/README.md) also links the run tables
+and offline simulations.
+
+Running `npm run test:det` can overwrite tracked reports here, including
+the two replay summaries. Use a disposable checkout to compare a fresh
+evaluation with the archived files.

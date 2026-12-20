@@ -35,6 +35,29 @@ checks the requested feet position before starting a trial. These changes
 apply to new runs only. For natural terrain tests, also check for leftover
 fixture blocks and record whether a route to the resource exists.
 
+## Which shaft trials count?
+
+The [Mineflayer controller table](../mineflayer/advisor.csv) records the
+last failure. These notes from the May 28 shaft trials explain what
+happened earlier. Join the [server observations](../mineflayer/traces.csv)
+on `trace` to compare movement and block breaks.
+
+- **T116 and T117** are the iron pickaxe pair above. T117 succeeded.
+  The next trial, **T118**, failed while pursuing a diamond pickaxe.
+  Both T117 and T118 predate the change to an exact descent goal.
+  An earlier write-up cited them when evaluating that change, but the
+  same reports were already in the archive before the fix.
+- **T119** started on the artificial block. **T120** started on the
+  canopy. Both ended with `no_shaft_start`. Neither tested a deep
+  descent. Three more setups in this series stopped before the first
+  model call and have no rows in the controller table.
+- **T121–T123** reached the diamond mining plan. Each timed out waiting
+  for ground contact while digging headroom. The controller later
+  rejected a plan while the bot was falling, which explains the final
+  `unsafe_snapshot` label. The [offline example](#when-ground-contact-fools-a-shaft-descent)
+  illustrates one possible landing error. The logs do not establish
+  that the bot stopped on a rim in those runs.
+
 ## A different problem in Fabric
 
 I checked the recorded setup commands for all 840 rows. The first 600 used

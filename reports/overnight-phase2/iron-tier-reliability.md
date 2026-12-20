@@ -20,6 +20,33 @@ Across those five successful close-out runs, every run ended with:
 - `assertions.noBotDeath: true`
 - `assertions.pluginTelemetryClosed: true`
 
+## Follow all 28 attempts
+
+Why didn't forest starter attempt 7 count toward the three successes?
+It passed, but attempts 8 and 9 both ended with `open_air_ahead`.
+The forest criterion required three in a row. Attempts 19–21 met it.
+
+The [controller table](../../research/mineflayer/advisor.csv) covers 23
+attempts. Each archived report matched one trace by run ID. I also
+checked that its sequence of input tokens, output tokens and latency
+matched only that trace. Within each group the IDs follow attempt order.
+
+| Setup | Trace IDs | Result |
+| --- | --- | --- |
+| Forest 1–4 | T040–T043 | All four failed. |
+| Forest starter 1–18 | T044–T061 | T050 was the only verified success. |
+| Hilly 1 | T062 | The setup placed the bot below the surface. |
+
+Join the [235 requests](../../research/mineflayer/advisor-calls.csv)
+for these traces on `trace` and sort each group by numeric `call_no`.
+T050 finished with eight calls and eight failed skills. T051 and T052
+each took thirteen calls and stopped.
+
+The five successful reports below are separate from the 23 traces.
+The matrix also includes T062. Count that attempt once. Conditions,
+code and retry decisions changed during development, so these 28
+attempts cannot estimate the current bot's success rate.
+
 ## Evidence Matrix
 
 These five successes used controlled setups. All requested a grass block
@@ -31,12 +58,12 @@ and telemetry checks. Natural-spawn performance remains a separate question.
 
 | Terrain | Report | Result | Advisor calls | Cost USD | Skill runtime | Failed skills | Notes |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Forest starter | `forest-starter-attempt-19` | success | 4 | 0.071278 | 214014ms | 4 | Recovered from stale `jungle_log` selection, one JSON truncation, and one shaft open-air hazard. |
-| Forest starter | `forest-starter-attempt-20` | success | 1 | 0.020162 | 165101ms | 0 | Cleanest Phase 2 proof run. |
-| Forest starter | `forest-starter-attempt-21` | success | 2 | 0.039106 | 190162ms | 2 | Recovered from stale `jungle_log` selection. |
-| Jungle | `jungle-attempt-1` | success | 5 | 0.074290 | 204874ms | 4 | Recovered from airborne collect refusal and later oak fallback. |
-| Hilly | `hilly-attempt-1` | fail | 10 | 0.171594 | 1009ms | 14 | Bad fixture coordinate: server locate Y placed the bot below the real surface/no reachable logs. |
-| Hilly | `hilly-attempt-2` | success | 5 | 0.074196 | 164277ms | 4 | Real surface Y was probed first; recovered from straight-down refusal and one JSON truncation. |
+| Forest starter | [forest-starter-attempt-19](forest-starter-attempt-19.md) | success | 4 | 0.071278 | 214014ms | 4 | Recovered from stale `jungle_log` selection, one JSON truncation, and one shaft open-air hazard. |
+| Forest starter | [forest-starter-attempt-20](forest-starter-attempt-20.md) | success | 1 | 0.020162 | 165101ms | 0 | Cleanest Phase 2 proof run. |
+| Forest starter | [forest-starter-attempt-21](forest-starter-attempt-21.md) | success | 2 | 0.039106 | 190162ms | 2 | Recovered from stale `jungle_log` selection. |
+| Jungle | [jungle-attempt-1](jungle-attempt-1.md) | success | 5 | 0.074290 | 204874ms | 4 | Recovered from airborne collect refusal and later oak fallback. |
+| Hilly | [hilly-attempt-1 (T062)](../../research/mineflayer/advisor.csv) | fail | 10 | 0.171594 | 1009ms | 14 | The bot started below the surface with no reachable logs. |
+| Hilly | [hilly-attempt-2](hilly-attempt-2.md) | success | 5 | 0.074196 | 164277ms | 4 | Probed the surface height first. Recovered from straight-down refusal and one JSON truncation. |
 
 Successful close-out average:
 

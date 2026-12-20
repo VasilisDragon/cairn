@@ -47,6 +47,9 @@ jobs:
       - name: Offline test suite
         run: npm run test:unit
 
+      - name: Research replays and dataset checks
+        run: npm run test:research
+
       - name: Pathfinder ownership enforcement
         run: npm run test:grep
 

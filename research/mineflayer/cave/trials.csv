@@ -1,0 +1,8 @@
+trace,task,outcome,ore_goal,selected_dy,path_ms,mining_ms,mining_break_events,mining_pickup_events,ores_mined,diamonds_collected
+T002,advisor,observe_only,3,,,,,,0,0
+T003,advisor,suffocation,3,,,,,,0,0
+T004,advisor,suffocation,3,,,,,,0,0
+T005,advisor,suffocation,3,,,,,,0,0
+T137,hazard_lane,reached_end,,-2,1822,,,,,
+T138,dry_control,collected_diamond,1,-2,2987,6488,6,6,1,1
+T139,dry_control,collected_diamond,1,-2,2991,5796,2,2,1,1

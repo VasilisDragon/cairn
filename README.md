@@ -444,6 +444,9 @@ suggest ways to test what survives an interruption. For comparisons of
 raw actions and skills, see [six cases to examine](research/comparing-skills.md)
 and the [tracked item experiment](research/owned-drop/README.md).
 
+When can the bot reject a valid plan? The [advisor calibration cases](reports/README.md#advisor-calibration)
+show three plans stopped before the first skill ran and one interrupted by a fatal fall.
+
 ## Testing
 
 ```bash

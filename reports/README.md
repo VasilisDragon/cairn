@@ -20,6 +20,40 @@ may preserve legacy `live_plan_*` status fields even when
 part of the headline acceptance set; the canonical matrix is the
 authoritative claim.
 
+## Advisor calibration
+
+In all five runs the bot had to gather 10 oak logs.
+The [four controlled cases](advisor-live-calibration-evidence.json) were
+recorded on May 24, 2026 (UTC). The [accepted plan](advisor-live-plan.json)
+comes from a separate May 25 run. Check the summaries offline from the
+repository root with `node scripts/advisor-live-calibration.js --dry-run`.
+Coverage of 5/5 means each proposal class has an example. These selected
+runs cannot tell us how often the bot succeeds. They predate the v2
+evidence format, so a generated report still marks provenance incomplete.
+
+In each of the four cases a one-step plan passed schema validation.
+The controller stopped three of them before any skill ran. Those three
+records show `finalOutcome.ok: false` because the gathering goal failed.
+
+- **Rejected and unsafe** both used a zombie to trigger flight. In both
+  runs the survival controller owned the pathfinder. The unsafe case also
+  recorded a nearby zombie and a retreat decision.
+- **Stale** had two signals after a teleport. The bot had moved 8 blocks
+  against a limit of 2 and recent damage had changed its combat state.
+- **Recovery** began when a fatal fall interrupted collection. The bot
+  ran `recover_drops` once after respawn and finished gathering without
+  replanning. The two distinct skills in `skillsExecuted` account for
+  three invocations, one preemption and two results. A successful recovery
+  result does not establish that the bot retrieved every item.
+
+Two earlier recovery attempts explain the setup. Water escape repeatedly
+interrupted the first attempt, prompting a fix to stop retrying. In the
+second, the bot already had the logs. The retained run started with those
+logs cleared and a nearby spawn point.
+
+For new live trials, pass a separate `--evidence` path to the case runner
+to keep the archived examples intact.
+
 ## Other reports
 
 Top-level files (advisor calibration, plugin telemetry, fishing/mining

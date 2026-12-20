@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   LIVE_CALIBRATION_CASES,
@@ -76,6 +77,29 @@ test('advisor live calibration args keep default report paths and support overri
   assert.match(opts.jsonReportPath, /reports[\\/]custom\.json$/);
   assert.match(opts.markdownReportPath, /reports[\\/]custom\.md$/);
   assert.equal(opts.dryRun, true);
+});
+
+test('archived advisor cases cover all classes and preserve the execution evidence', () => {
+  const { livePlanPath, evidencePath } = parseAdvisorLiveCalibrationArgs();
+  const livePlanReport = JSON.parse(readFileSync(livePlanPath, 'utf8'));
+  const evidenceReport = JSON.parse(readFileSync(evidencePath, 'utf8'));
+  const report = buildAdvisorLiveCalibrationReport({ livePlanReport, evidenceReport });
+
+  assert.deepEqual(report.summary.liveProvenClasses, report.requiredProposalClasses);
+  assert.equal(report.safety.allLiveEvidenceNoBypass, true);
+  for (const [id, record] of Object.entries(evidenceReport.cases)) {
+    assert.equal(record.planner.schemaValid, true, id);
+    assert.ok(record.planner.acceptedSteps > 0, id);
+    if (!record.activation.accepted) {
+      assert.equal(record.executor.ranSkillCount, 0, id);
+      assert.deepEqual(record.executor.skillsExecuted, [], id);
+    }
+  }
+  const { recovery } = evidenceReport.cases.recovery_proposal_bounded;
+  assert.equal(recovery.deathObserved, true);
+  assert.equal(recovery.respawnObserved, true);
+  assert.equal(recovery.recoverDropsInvokeCount, 1);
+  assert.equal(recovery.recoverDropsResultOk, true);
 });
 
 test('advisor live calibration recognizes accepted F2 evidence without overclaiming missing classes', () => {

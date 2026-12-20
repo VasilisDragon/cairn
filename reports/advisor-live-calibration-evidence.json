@@ -1,0 +1,188 @@
+{
+  "updatedAt": "2026-05-24T13:31:25.282Z",
+  "cases": {
+    "activation_rejected_policy": {
+      "liveProven": true,
+      "status": "live-proven",
+      "proposalClass": "rejected",
+      "evidence": "Activation rejected collect while the bot was fleeing and the survival controller owned the pathfinder. No skill ran.",
+      "planner": {
+        "callMade": true,
+        "schemaValid": true,
+        "acceptedSteps": 1
+      },
+      "activationBoundary": true,
+      "skillBoundary": true,
+      "reactiveAuthority": true,
+      "noBypass": true,
+      "activation": {
+        "accepted": false,
+        "reason": "unsafe snapshot permits only observe/flee/logout/consume, rejected collect: reactive state FLEEING; pathfinder owned by reactive",
+        "safetyReasons": [
+          "reactive state FLEEING",
+          "pathfinder owned by reactive"
+        ],
+        "staleReasons": []
+      },
+      "executor": {
+        "ranSkillCount": 0,
+        "skillsExecuted": []
+      },
+      "induction": {
+        "completed": true,
+        "action": "summon-zombie-fire-resistant"
+      },
+      "finalOutcome": {
+        "reported": true,
+        "ok": false
+      },
+      "diagnostics": {
+        "logEvents": {
+          "plan.accepted": 1,
+          "goal.plan-activation-rejected": 1
+        }
+      }
+    },
+    "stale_plan_rejected": {
+      "liveProven": true,
+      "status": "live-proven",
+      "proposalClass": "stale",
+      "evidence": "The plan was stale after a teleport. Position drift was 8 blocks against a limit of 2, and the combat state changed to retreat after damage. No skill ran.",
+      "planner": {
+        "callMade": true,
+        "schemaValid": true,
+        "acceptedSteps": 1
+      },
+      "activationBoundary": true,
+      "skillBoundary": true,
+      "reactiveAuthority": true,
+      "noBypass": true,
+      "activation": {
+        "accepted": false,
+        "reason": "stale plan activation: combat overview changed clear|normal|0|0|none|none|no-threat| -> clear|retreat|0|0|none|none|no-threat|recentDamage; position drift 8 > 2",
+        "safetyReasons": [],
+        "staleReasons": [
+          "combat overview changed clear|normal|0|0|none|none|no-threat| -> clear|retreat|0|0|none|none|no-threat|recentDamage",
+          "position drift 8 > 2"
+        ]
+      },
+      "executor": {
+        "ranSkillCount": 0,
+        "skillsExecuted": []
+      },
+      "induction": {
+        "completed": true,
+        "action": "teleport-player"
+      },
+      "finalOutcome": {
+        "reported": true,
+        "ok": false
+      },
+      "diagnostics": {
+        "logEvents": {
+          "plan.accepted": 1,
+          "goal.plan-activation-rejected": 1
+        }
+      }
+    },
+    "unsafe_normal_work_rejected": {
+      "liveProven": true,
+      "status": "live-proven",
+      "proposalClass": "unsafe",
+      "evidence": "Activation rejected collect while the bot was fleeing. The safety checks also recorded a zombie 9.6 blocks away and a retreat decision. No skill ran.",
+      "planner": {
+        "callMade": true,
+        "schemaValid": true,
+        "acceptedSteps": 1
+      },
+      "activationBoundary": true,
+      "skillBoundary": true,
+      "reactiveAuthority": true,
+      "noBypass": true,
+      "activation": {
+        "accepted": false,
+        "reason": "unsafe snapshot permits only observe/flee/logout/consume, rejected collect: reactive state FLEEING; pathfinder owned by reactive; nearby hostile zombie at 9.6; combat overview high/retreat: engage-disabled",
+        "safetyReasons": [
+          "reactive state FLEEING",
+          "pathfinder owned by reactive",
+          "nearby hostile zombie at 9.6",
+          "combat overview high/retreat: engage-disabled"
+        ],
+        "staleReasons": []
+      },
+      "executor": {
+        "ranSkillCount": 0,
+        "skillsExecuted": []
+      },
+      "induction": {
+        "completed": true,
+        "action": "summon-zombie-fire-resistant"
+      },
+      "finalOutcome": {
+        "reported": true,
+        "ok": false
+      },
+      "diagnostics": {
+        "logEvents": {
+          "plan.accepted": 1,
+          "goal.plan-activation-rejected": 1
+        }
+      }
+    },
+    "recovery_proposal_bounded": {
+      "liveProven": true,
+      "status": "live-proven",
+      "proposalClass": "recovery",
+      "evidence": "A fatal fall interrupted collect. After respawn the bot ran recover_drops once, resumed collection and finished the goal without replanning.",
+      "planner": {
+        "callMade": true,
+        "schemaValid": true,
+        "acceptedSteps": 1
+      },
+      "activationBoundary": true,
+      "skillBoundary": true,
+      "reactiveAuthority": true,
+      "noBypass": true,
+      "activation": {
+        "accepted": true,
+        "reason": null,
+        "safetyReasons": [],
+        "staleReasons": []
+      },
+      "executor": {
+        "ranSkillCount": 2,
+        "skillsExecuted": [
+          "collect",
+          "recover_drops"
+        ]
+      },
+      "induction": {
+        "completed": true,
+        "action": "death-recovery-fall"
+      },
+      "recovery": {
+        "deathObserved": true,
+        "respawnObserved": true,
+        "scheduled": true,
+        "scheduleOk": true,
+        "singleAttemptBounded": true,
+        "recoverDropsInvokeCount": 1,
+        "recoverDropsResultOk": true
+      },
+      "finalOutcome": {
+        "reported": true,
+        "ok": true,
+        "replans": 0
+      },
+      "diagnostics": {
+        "logEvents": {
+          "plan.accepted": 1,
+          "goal.plan-activation-ok": 1,
+          "skill.invoke": 3,
+          "skill.preempted": 1,
+          "skill.result": 2
+        }
+      }
+    }
+  }
+}

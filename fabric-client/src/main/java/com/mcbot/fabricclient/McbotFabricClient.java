@@ -1772,6 +1772,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             if (maybeHonorLiveEvidenceStopRequest(client)) {
                 return;
             }
+            clearGatherTreeForLifecycle();
             clearSurfaceReturnState();
             clearMissionIronExposureState();
             if (farPerceptionWorld != null) {
@@ -1825,6 +1826,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
 
         if (!client.isInSingleplayer()) {
+            clearGatherTreeForLifecycle();
             villageOpportunityExecutor.clearForLifecycle(
                 client, player, nowMs, "not_singleplayer");
             gazeAuthority.commit(player, null, nowMs);
@@ -1857,6 +1859,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
 
         if (player.getHealth() <= 0.0F || player.isDead()) {
             clearMissionIronExposureState();
+            clearGatherTreeForLifecycle();
             villageOpportunityExecutor.clearForLifecycle(
                 client, player, nowMs, "dead_or_zero_health");
             gazeAuthority.commit(player, null, nowMs);
@@ -1888,6 +1891,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         // vanilla KeyboardInput) and skip the brain poll + control so it can't drift the mission state.
         // The bot's Input is (re)installed only while running. Default ON.
         if (!controlEnabled) {
+            clearGatherTreeForLifecycle();
             villageOpportunityExecutor.prepareForManualTakeover(
                 client, player, nowMs);
             gazeAuthority.commit(player, null, nowMs);
@@ -31423,6 +31427,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     }
 
     private void resetGatherTreeCurrentTarget(GatherTreeRun run) {
+        clearGatherTreeTargetState(run);
+        clearNavigationState();
+    }
+
+    private void clearGatherTreeTargetState(GatherTreeRun run) {
         run.currentTarget = null;
         run.currentAdjacentCell = null;
         run.currentAdjacentRoute = List.of();
@@ -31444,7 +31453,6 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         run.collectProgress.reset();
         run.sideCollectStall.reset();
         clearGatherTreeOwnedDropState(run);
-        clearNavigationState();
     }
 
     private void clearGatherTreeBreakStanceState(GatherTreeRun run, boolean resetAttempts) {
@@ -31486,18 +31494,46 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         gatherWoodLocalEgress.canonicalOverride = null;
     }
 
-    private void clearGatherTreeForLifecycle() {
+    // A search can outlive the command that started it. Other tasks may already own the
+    // shared navigator and wood escape planner by the time the player takes control.
+    void clearGatherTreeForLifecycle() {
+        clearGatherTreeInventoryRequirement();
+        // A completed escape may retain a canonical stance after its active plan is cleared.
+        if (gatherWoodLocalEgress.consumer.startsWith("gather_tree.")
+            || (gatherWoodLocalEgress.consumer.isEmpty() && !gatherWoodLocalEgress.gatherTreeTriggerKeys.isEmpty())) {
+            gatherWoodLocalEgress.reset(null, "");
+        }
+        if (activeGatherTree == null && activeGatherTreeSearch == null) {
+            return;
+        }
+        if (ownsTreeNavigation(activeNavigationCommandId)) {
+            clearNavigationState();
+        }
+        if (ownsTreeNavigation(nav3dApproachDroveCommandId)) {
+            nav3dApproachDroveCommandId = "";
+        }
+        if (ownsTreeNavigation(nav3dDigCommandId)
+            || (activeGatherTree != null && activeGatherTree.commandId.equals(nav3dDigCommandId)
+                && "gather_tree_collect".equals(nav3dDriveReasonPrefix))) {
+            clearNav3dDriveState();
+        }
         if (activeGatherTree != null) {
-            clearGatherTreeExecutionState(activeGatherTree);
+            blockBreakController.resetForCommand(activeGatherTree.commandId);
+            clearGatherTreeTargetState(activeGatherTree);
             activeGatherTree = null;
         }
-        activeGatherTreeSearch = null;
-        gatherWoodLocalEgress.clearActive();
-        gatherWoodLocalEgress.canonicalOverride = null;
-        gatherTreeOwnedDropGazeCursor.resetAll();
-        clearNavigationState();
-        clearNav3dDriveState();
-        clearGatherTreeInventoryRequirement();
+        if (activeGatherTreeSearch != null) {
+            blockBreakController.resetForCommand(activeGatherTreeSearch.commandId + ":tree:search");
+            activeGatherTreeSearch = null;
+            gatherSearchMarchLegsRemaining = 0;
+            gatherSearchMarchDirection = null;
+            gatherTreeOwnedDropGazeCursor.resetAll();
+        }
+    }
+
+    private boolean ownsTreeNavigation(String id) {
+        return (activeGatherTree != null && id.startsWith(activeGatherTree.commandId + ":tree:"))
+            || (activeGatherTreeSearch != null && id.equals(activeGatherTreeSearch.commandId + ":tree:search"));
     }
 
     private void clearGatherTreeOwnedDropState(GatherTreeRun run) {
@@ -37191,10 +37227,6 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         BlockBreakController.Result interactionResult = null;
         commandId = commandId == null ? "" : commandId;
-        if (!commandId.equals(nav3dDigCommandId)) {
-            nav3dDigCommandId = commandId;
-            nav3dLastDigActiveMs = 0L;
-        }
         if (exploreFrontierPlan != null
             && ExploreFrontierPolicy.commandChanged(exploreFrontierCommandId, commandId)) {
             nav3dCollectRoute = List.of();
@@ -37207,6 +37239,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             // constructive, and no-route state must not leak across them (stage-1 audit #6).
             clearNav3dDriveState();
             nav3dDriveReasonPrefix = reasonPrefix;
+        }
+        // A change of drive family clears the previous owner, including on the first tick.
+        if (!commandId.equals(nav3dDigCommandId)) {
+            nav3dDigCommandId = commandId;
+            nav3dLastDigActiveMs = 0L;
         }
         ControlDecision tunnelConfirmation = finishPendingNav3dTunnelBreak(
             client,
@@ -40066,7 +40103,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
     }
 
-    private static final class GatherTreeRun {
+    static final class GatherTreeRun {
         final ClientWorld world;
         final String commandId;
         final BlockPos seed;
@@ -40255,7 +40292,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
     }
 
-    private static final class GatherWoodLocalEgressRun {
+    static final class GatherWoodLocalEgressRun {
         ClientWorld world = null;
         String commandId = "";
         String activeKey = "";

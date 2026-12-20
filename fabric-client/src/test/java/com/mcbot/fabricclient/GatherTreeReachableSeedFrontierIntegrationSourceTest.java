@@ -96,7 +96,10 @@ class GatherTreeReachableSeedFrontierIntegrationSourceTest {
         assertTrue(installFinal.contains("run.breakStanceEpisode.deadlineAtMs()"));
         assertTrue(installFinal.contains("\"reachable_seed_frontier_3d\""));
 
-        assertTrue(resetTarget.contains("reachableSeedFrontierTraversal.clear()"));
+        assertTrue(resetTarget.contains("clearGatherTreeTargetState(run)"));
+        String clearTarget = methodBody(source, "private void clearGatherTreeTargetState(");
+        assertTrue(clearTarget.contains("reachableSeedFrontierTraversal.clear()"));
+        assertFalse(clearTarget.contains("new GatherTreeReachableSeedFrontierSession"));
         assertFalse(resetTarget.contains("new GatherTreeReachableSeedFrontierSession"));
         assertTrue(source.contains(
             "new GatherTreeReachableSeedFrontierSession(this.commandId)"

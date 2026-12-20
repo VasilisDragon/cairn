@@ -19,6 +19,7 @@ CSVs without installing Minecraft or calling a model.
 | Did the bot pick up the right log? | Follow a [tracked drop](owned-drop/README.md) and [a detour the bot abandoned](route-commitment/README.md). Both studies include synthetic Java examples. |
 | Can the bot trust a late suggestion? | Try [two reply timings](strategy/README.md#try-both-timings) or [record a disagreement](strategy/README.md#passive-comparison) without changing the plan. |
 | How did eight eyes become sixteen? | [Score six saved replies](strategy/README.md#six-case-strategy-replay) under the original and corrected inventory rules. |
+| Does restocking erase a blocked route? | [Replay five synthetic observations](strategy/memory/README.md) and inspect the next proposal. |
 | What should a skill remember? | Examine [six cases for comparing actions with skills](comparing-skills.md) and [what survives an interruption](state-machines.md). |
 
 ## Check the examples locally

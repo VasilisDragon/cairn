@@ -110,3 +110,41 @@ All ten files are represented in full, including failed and questionable
 attempts. The export omits positions, seeds, identifiers, raw commands
 and logs. You can compare reported outcomes, but you cannot recreate the
 terrain from this file.
+
+## When ground contact fools a shaft descent
+
+A player can stop on the rim of a step with air under the center of
+their feet. The edge of the player's collision box still touches stone,
+so `onGround` stays true. The same thing can happen past the far edge.
+
+Try this [offline example](shaft-physics.js) from the repository root
+with Node.js 22 or newer. Run `npm ci` once to install the dependencies.
+
+```sh
+node research/navigation/shaft-physics.js
+node research/navigation/shaft-physics.js 1.21.11
+node --test research/navigation/shaft-physics.test.mjs
+```
+
+The example uses `prismarine-physics` and Minecraft 1.21.4 data by default.
+The player starts at rest on a stone block facing a second block one
+step down. Everything else is air. Each trial holds forward for the
+specified ticks, then releases it. The table shows the state at tick 80.
+
+| Forward ticks | Where the player ends up | Ground contact | Block under center |
+| --- | --- | --- | --- |
+| 3–4 | On the starting rim, one block too high | Yes | Air |
+| 5–6 | On the requested step | Yes | Stone |
+| 7 | Beyond the step at the right height | Yes | Air |
+| 8 | Falling below the step | No | Air |
+
+The [tests](shaft-physics.test.mjs) repeat the inputs in all four compass
+directions with both versions. Try `simulateShaftStep({ forwardTicks: 7,
+extendLanding: true })` to put stone beyond the step. The player now has
+solid footing but still occupies the wrong cell.
+
+This synthetic example runs scripted movement without a pathfinder or
+server. The tick counts depend on the starting pose and geometry. In
+[Cairn's shaft skill](../../src/skills/excavate_shaft.js), the bot waits
+for stable ground contact in the intended cell with safe support before
+recording the descent.

@@ -18,6 +18,7 @@ CSVs without installing Minecraft or calling a model.
 | Did the bot start in the right place? | Of [840 navigation attempts](navigation/README.md), 400 had start logs. All 190 starts over 20 blocks off target failed. See also [which shaft trials count](navigation/README.md#which-shaft-trials-count). |
 | Why did nine routes stall near 0.8 blocks? | [Replay the last 80 samples](navigation/stalls/README.md) and compare two runs with verified starts. |
 | What does a 158/160 navigation result tell us? | [See which routes qualified](navigation/README.md#which-routes-made-it-into-the-test) and why three worlds ran out of eligible routes. |
+| Why did making charcoal fail the test? | [Compare inventory changes with controller verdicts](fabric/charcoal/README.md) across six furnace attempts. |
 | Where did the Fabric missions stop? | Compare [30 fresh-world attempts](fabric/README.md) with [17 controlled workstation cases](fabric/README.md#seventeen-controlled-workstation-cases). |
 | What did the bot actually hit? | [Check the first block in sight](../fabric-client/field-notes.md#did-the-bot-interact-with-the-right-block) and see why a successful click still needs verification. |
 | Can the bot find its way back after replacing a pickaxe? | [Follow a 49-cell trail](fabric/README.md#returning-to-the-mine-after-replacing-a-tool) and compare the controlled tests with five fresh worlds. |

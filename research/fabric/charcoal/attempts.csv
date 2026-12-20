@@ -1,0 +1,7 @@
+mode,attempt,verdict,charcoal_evidence,charcoal_before,charcoal_after,logs_before,logs_after,planks_before,planks_after,output_wait_ms
+scripted_smelt,1,pass,counts,0,1,1,0,1,0,9943
+scripted_chain,1,fail wrapper verdict,reported,,,,,,,
+scripted_chain,2,pass,counts,0,1,,,,,9849
+advisor_chain,1,fail before control,,,,,,,,
+advisor_chain,2,fail after valid model response,,,,,,,,
+advisor_chain,3,pass,counts,0,1,1,0,1,0,9948

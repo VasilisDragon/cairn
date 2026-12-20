@@ -9,6 +9,7 @@ CSVs without installing Minecraft or calling a model.
 
 | Question | What you can check |
 | --- | --- |
+| What happened during 23 minutes of silence? | [Join four mission timelines](mineflayer/timeline/README.md) and see how seven failed skills produced fourteen notices. |
 | Which iron pickaxe runs counted? | [Follow all 28 attempts](../reports/overnight-phase2/iron-tier-reliability.md#follow-all-28-attempts) and see why five successes qualified. |
 | Did the bot escape the water? | [Check 13 trials](mineflayer/water/README.md) and see why two escapes failed the test. |
 | Did a valid reply get the bot unstuck? | Join [857 requests](mineflayer/advisor-calls.csv) to [mission outcomes](#did-the-next-accepted-reply-get-the-bot-unstuck). Compare [five advisor decisions](../reports/README.md#advisor-calibration). |

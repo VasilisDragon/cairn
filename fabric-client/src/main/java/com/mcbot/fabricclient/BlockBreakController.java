@@ -316,6 +316,12 @@ final class BlockBreakController {
         );
     }
 
+    void resetForCommand(String commandId) {
+        if (activeCommandId.equals(commandId) || activeCommandId.startsWith(commandId + ":")) {
+            reset();
+        }
+    }
+
     void reset() {
         activeTarget = null;
         activeBreakTarget = null;

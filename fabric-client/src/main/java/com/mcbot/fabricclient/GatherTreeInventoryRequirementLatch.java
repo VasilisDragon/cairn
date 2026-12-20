@@ -7,9 +7,10 @@ final class GatherTreeInventoryRequirementLatch {
         }
     }
 
+    private static final Requirement EMPTY = new Requirement(null, null);
     private Object worldIdentity;
     private String commandId = "";
-    private Requirement requirement = new Requirement(null, null);
+    private Requirement requirement = EMPTY;
 
     Requirement freeze(
         Object worldIdentity,
@@ -29,7 +30,7 @@ final class GatherTreeInventoryRequirementLatch {
     void clear() {
         worldIdentity = null;
         commandId = "";
-        requirement = new Requirement(null, null);
+        requirement = EMPTY;
     }
 
     private static Integer positiveOrNull(Integer value) {

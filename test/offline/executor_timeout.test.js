@@ -131,6 +131,54 @@ test('progression gets its full schema timeout and invalid overrides fall back t
   }
 });
 
+for (const skill of ['fish_until', 'fish_and_deposit']) {
+  test(`${skill} shares one 15-minute timeout across reactive interruptions`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const bot = makeBot();
+    const executor = new SkillExecutor(bot);
+    t.after(() => executor.dispose());
+    const cast = deferred();
+    const fish = t.mock.method(SKILL_REGISTRY, skill, () => new Promise(() => {}));
+    fish.mock.mockImplementationOnce(() => cast.promise);
+    const params = { catches: 5 };
+    if (skill === 'fish_and_deposit') params.depositChest = { x: 0, y: 64, z: 1 };
+    executor.enqueue({ skill, params });
+    const running = executor.runUntilDone();
+    await waitImmediate();
+    t.mock.timers.tick(180000);
+    assert.equal(bot.pathfinderOwner.controller.signal.aborted, false);
+    cast.resolve({ preempted: true });
+    await waitImmediate();
+    assert.equal(fish.mock.callCount(), 2);
+    const { signal } = bot.pathfinderOwner.controller;
+    t.mock.timers.tick(720000 - 1);
+    assert.equal(signal.aborted, false);
+    t.mock.timers.tick(1);
+    assert.equal(signal.reason, 'skill timed out');
+    await running;
+  });
+}
+
+test('a shorter return deadline ends fishing even when a resume supplies more time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const bot = makeBot();
+  const budget = { startedAtMs: Date.now(), durationMs: 60000, returnReserveMs: 15000 };
+  const executor = new SkillExecutor(bot, { context: { taskBudget: budget } });
+  t.after(() => executor.dispose());
+  const fish = t.mock.method(SKILL_REGISTRY, 'fish_until', async () => ({ ok: true }));
+  fish.mock.mockImplementationOnce(async () => ({ preempted: true }));
+  executor.once('skill:preempted', () => {
+    t.mock.timers.tick(45000);
+    budget.durationMs = 120000;
+  });
+  let failure;
+  executor.on('queue:failure', ({ result }) => { failure = result.reason; });
+  executor.enqueue({ skill: 'fish_until', params: { catches: 1 } });
+  await executor.runUntilDone();
+  assert.equal(fish.mock.callCount(), 1);
+  assert.equal(failure, 'skill threw: skill timed out');
+});
+
 test('executor aborts the in-flight skill signal when a skill times out', async (t) => {
   const originalObserve = SKILL_REGISTRY.observe;
   const originalTimeout = config.executor.skillTimeoutMs;

@@ -31,6 +31,7 @@ import config from '../config.js';
 import log from '../logger.js';
 import { SKILLS, SKILL_REGISTRY, validateSkillCall } from '../skills/index.js';
 import interrupts from '../reactive/interrupts.js';
+import { createTaskBudget } from '../runtime/task_budget.js';
 
 export class SkillExecutor extends EventEmitter {
   constructor(bot, opts = {}) {
@@ -367,6 +368,9 @@ export class SkillExecutor extends EventEmitter {
           const extraContext = this.contextProvider
             ? this.contextProvider({ executor: this, call, queue: this.queue })
             : this.context;
+          const remainingMs = SKILLS[call.skill]?.timeoutScope === 'call'
+            ? remainingCallTimeout(executorState, timeoutMs, extraContext)
+            : timeoutMs;
           result = await withTimeout(
             fn(this.bot, call.params || {}, {
               ...extraContext,
@@ -377,7 +381,7 @@ export class SkillExecutor extends EventEmitter {
               signal: controller.signal,
               callState: call._state,
             }),
-            timeoutMs,
+            remainingMs,
             'skill timed out',
             () => abortSkillController(controller, 'skill timed out'),
             (late) => logLateSkillTimeout(call, late),
@@ -547,6 +551,20 @@ function updateExecutorCallState(call, nowMs) {
   state.attempts = Number.isFinite(state.attempts) ? state.attempts + 1 : 1;
   state.lastInvokeAtMs = nowMs;
   return state;
+}
+
+// A call-wide deadline includes reactive pauses. A refreshed mission budget
+// may bring the return trip forward, but cannot renew a suspended call.
+function remainingCallTimeout(state, timeoutMs, ctx) {
+  const budget = createTaskBudget(ctx?.taskBudget ?? ctx?.taskTiming, state.startedAtMs);
+  state.deadlineAtMs = Math.min(
+    state.deadlineAtMs ?? state.startedAtMs + timeoutMs,
+    budget.deadlineAtMs ?? Infinity,
+    budget.returnByMs ?? Infinity,
+  );
+  const remainingMs = state.deadlineAtMs - Date.now();
+  if (remainingMs <= 0) throw new Error('skill timed out');
+  return Math.min(timeoutMs, remainingMs);
 }
 
 function cloneSkillCall(call) {

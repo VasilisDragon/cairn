@@ -125,6 +125,8 @@ export const SKILLS = {
     description:
       'Use an equipped or inventory fishing rod at the current position until a catch count or duration target is met. Deposit separately.',
     advisorCallable: true,
+    timeoutMs: 900000,
+    timeoutScope: 'call',
     params: {
       catches: { type: 'number', optional: true, integer: true, min: 1, description: 'Number of successful catch inventory deltas to wait for.' },
       durationMs: { type: 'number', optional: true, integer: true, min: 1, description: 'Maximum fishing duration when catch count is not used.' },
@@ -141,6 +143,8 @@ export const SKILLS = {
     description:
       'At the current fishing stand, fish until a catch count or duration target is met, then deposit the caught item deltas into a specific chest.',
     advisorCallable: true,
+    timeoutMs: 900000,
+    timeoutScope: 'call',
     params: {
       catches: { type: 'number', optional: true, integer: true, min: 1, description: 'Number of successful catch inventory deltas to wait for.' },
       durationMs: { type: 'number', optional: true, integer: true, min: 1, description: 'Maximum fishing duration when catch count is not used.' },

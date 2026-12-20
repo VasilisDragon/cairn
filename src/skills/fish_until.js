@@ -29,69 +29,76 @@ export async function run(bot, params = {}, ctx = {}) {
   const target = missionTarget(params);
   if (!target.ok) return failed(bot, ctx, target.reason);
 
-  const rod = await ensureFishingRodEquipped(bot, ctx);
-  if (!rod.ok) {
-    if (rod.preempted) return preempted(bot, ctx, rod.reason);
-    return failed(bot, ctx, rod.reason);
-  }
-
-  const startedAtMs = Date.now();
-  const deadlineAtMs = Number.isFinite(params.durationMs) ? startedAtMs + params.durationMs : Infinity;
+  // The fishing window and confirmed catches belong to the call, even when
+  // a rescue interrupts a cast or the enclosing skill still needs to deposit.
+  const state = ctx.callState ?? {};
+  state.startedAtMs ??= Date.now();
+  const deadlineAtMs = Number.isFinite(params.durationMs) ? state.startedAtMs + params.durationMs : Infinity;
   const maxAttempts = Number.isFinite(params.maxAttempts)
     ? params.maxAttempts
     : defaultMaxAttempts(target.catches, params.durationMs);
   const attemptTimeoutMs = params.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS;
   const bobberSpawnTimeoutMs = params.bobberSpawnTimeoutMs ?? DEFAULT_BOBBER_SPAWN_TIMEOUT_MS;
   const pickupTimeoutMs = params.pickupTimeoutMs ?? DEFAULT_PICKUP_TIMEOUT_MS;
-  const caughtCounts = {};
-  let catches = 0;
-  let attempts = 0;
+  const progress = state.progress ??= { attempts: 0, catches: 0, caughtCounts: {} };
+  const canCast = () => progress.attempts < maxAttempts && progress.catches < target.catches && Date.now() < deadlineAtMs;
   let lastAttemptFailure = null;
 
-  while (attempts < maxAttempts && catches < target.catches && Date.now() < deadlineAtMs) {
+  if (canCast()) {
+    const rod = await ensureFishingRodEquipped(bot, ctx);
+    if (!rod.ok) {
+      if (rod.preempted) return preempted(bot, ctx, rod.reason);
+      return failed(bot, ctx, rod.reason, progress);
+    }
+  }
+
+  while (canCast()) {
     if (ctx.signal?.aborted) return preempted(bot, ctx, 'reactive preempt during fish_until');
-    attempts += 1;
     const before = readBotInventoryCounts(bot);
-    if (!before.ok) return failed(bot, ctx, `inventory unavailable during fish_until: ${before.error}`);
+    if (!before.ok) return failed(bot, ctx, `inventory unavailable during fish_until: ${before.error}`, progress);
 
     const castLook = await lookAtNearbyWater(bot, {
       signal: ctx.signal,
       maxDistance: DEFAULT_CAST_WATER_MAX_DISTANCE,
     });
     if (castLook?.preempted) return preempted(bot, ctx, castLook.reason);
-    if (castLook?.ok === false) return failed(bot, ctx, castLook.reason);
+    if (castLook?.ok === false) return failed(bot, ctx, castLook.reason, progress);
 
+    const remainingMs = deadlineAtMs - Date.now();
+    if (remainingMs <= 0) break;
+    progress.attempts += 1;
+    let reeled = false;
     try {
       await fishOnce(bot, {
         signal: ctx.signal,
         attemptTimeoutMs,
+        remainingMs,
         bobberSpawnTimeoutMs,
         waterSafetyPollMs: params.waterSafetyPollMs,
       });
+      reeled = true;
       const catchDelta = await waitForCatchDelta(bot, before.inventory, {
         signal: ctx.signal,
         timeoutMs: pickupTimeoutMs,
+        deadlineAtMs,
       });
-      catches += 1;
-      mergeCounts(caughtCounts, catchDelta);
+      if (!catchDelta) break;
+      progress.catches += 1;
+      mergeCounts(progress.caughtCounts, catchDelta);
     } catch (err) {
+      // Using the rod after a successful reel would start a new cast.
+      if (!reeled) cancelFishing(bot);
       if (ctx.signal?.aborted || err?.code === 'FISHING_ABORTED') {
-        cancelFishing(bot);
-        return preempted(bot, ctx, `reactive preempt during fish_until attempt ${attempts}`);
+        return preempted(bot, ctx, `reactive preempt during fish_until attempt ${progress.attempts}`);
       }
-      cancelFishing(bot);
+      if (err?.code === 'FISHING_DURATION_ELAPSED') break;
       lastAttemptFailure = errorMessage(err);
-      if (!isTerminalFishingFailure(err) && attempts < maxAttempts && Date.now() < deadlineAtMs) {
-        continue;
-      }
-      return failed(bot, ctx, `fish_until attempt ${attempts} failed: ${errorMessage(err)}`, {
-        attempts,
-        catches,
-        caughtCounts: sortCounts(caughtCounts),
-      });
+      if (!isTerminalFishingFailure(err) && canCast()) continue;
+      return failed(bot, ctx, `fish_until attempt ${progress.attempts} failed: ${lastAttemptFailure}`, progress);
     }
   }
 
+  const { attempts, catches, caughtCounts } = progress;
   if (catches < target.requiredCatches) {
     const lastFailure = lastAttemptFailure ? `; lastAttemptFailure=${lastAttemptFailure}` : '';
     return failed(
@@ -391,10 +398,13 @@ function fishOnce(bot, opts) {
     client.on('world_particles', onWorldParticles);
     client.on('entity_destroy', onEntityDestroy);
     timeout = setTimeout(() => {
+      if (opts.remainingMs <= attemptTimeoutMs) {
+        return fail(withCode(new Error('fishing duration elapsed'), 'FISHING_DURATION_ELAPSED'));
+      }
       const bobberPosition = currentBobberPosition(bobber);
       const particleText = lastParticleSample ? `; lastParticle=${JSON.stringify(lastParticleSample)}` : '';
       fail(new Error(`fishing attempt timed out after ${attemptTimeoutMs}ms; bobber=${bobberPosition ? formatPosition(bobberPosition) : 'not-spawned'}; particleSamples=${particleSamples}${particleText}`));
-    }, attemptTimeoutMs);
+    }, Math.min(attemptTimeoutMs, opts.remainingMs));
     spawnTimeout = setTimeout(() => {
       if (bobber) return;
       fail(withCode(
@@ -488,7 +498,9 @@ async function waitForCatchDelta(bot, beforeCounts, opts = {}) {
     if (!after.ok) throw new Error(`inventory unavailable during fish_until pickup wait: ${after.error}`);
     const delta = positiveCatchDelta(beforeCounts, after.inventory);
     if (Object.keys(delta).length > 0) return delta;
-    await sleep(DEFAULT_POLL_MS, opts.signal);
+    const remainingMs = opts.deadlineAtMs - Date.now();
+    if (remainingMs <= 0) return null;
+    await sleep(Math.min(DEFAULT_POLL_MS, remainingMs), opts.signal);
   }
   throw new Error(`fishing completed but no caught item entered inventory within ${timeoutMs}ms`);
 }

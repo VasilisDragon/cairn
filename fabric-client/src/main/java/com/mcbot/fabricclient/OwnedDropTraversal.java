@@ -7,7 +7,7 @@ import java.util.UUID;
 
 final class OwnedDropTraversal {
     static final double REPLAN_ITEM_MOVEMENT = 0.75D;
-    static final long PICKUP_CONFIRMATION_GRACE_MS = 300L;
+    static final long PICKUP_CONFIRMATION_GRACE_MS = GatherTreeOwnedDropSideRouteCommitmentState.ENDPOINT_CONFIRMATION_MS;
 
     enum PickupConfirmation {
         WAIT,

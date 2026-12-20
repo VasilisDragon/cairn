@@ -1,43 +1,38 @@
-# MCBot Fabric Client
+# Cairn Fabric client
 
-A Fabric **client** mod that lets an external Node "brain" drive a real
-single-player Minecraft client to play autonomously — navigate, gather, craft,
-smelt, and survive — through the vanilla input and interaction APIs. It is the
-client-embodied counterpart to the headless mineflayer agent: the same planning
-discipline, running inside the real game client.
+The Fabric mod drives a single-player Minecraft client. A local Node.js
+process (the brain) picks actions from snapshots of the game. The mod
+applies them through the player's controls and Minecraft's interaction APIs.
+The key bindings and environment variables still use the name MCBot.
 
-It began as a bounded walking-forward spike
-(`brain -> intent -> client input -> safe stop`) and has grown into the
-capability set below.
+- [Turn the camera](#try-the-client-from-a-fresh-checkout) to check the connection.
+- [Run a survival mission](#run-a-mission-without-a-model) with the deterministic planner.
+- [Try the planners offline](#try-the-planners-offline) without starting Minecraft.
 
 ## Design
 
 ```
-   Node brain  ──(local HTTP, 127.0.0.1)──▶  Fabric mod  ──▶  Minecraft client
-    (planning)        intent / snapshot        (this dir)       (vanilla play)
+   Node.js brain  ◀── player snapshot ──  Fabric mod inside Minecraft
+                  ── next action ──────▶
 ```
 
-The mod runs inside the client and never opens its own server connection or
-speaks the Minecraft protocol. It acts only through the client's
-`interactionManager` (break / place / use / inventory) and the player's input
-state, so it inherits vanilla reach, attack cooldowns, and turn-rate limits by
-construction. Each intent carries an expiry; a stale or missing intent decays to
-a safe stop. The mod releases inputs and refuses brain intent when not in
-integrated singleplayer.
+The client sends snapshots to the brain over loopback HTTP. The brain replies
+with a time-limited instruction (an intent). Local survival reflexes can still
+act when the brain is idle. Outside integrated single-player, the mod releases
+controls and ignores brain commands.
 
-## Capabilities (implemented, JUnit-tested)
+## Capabilities
 
 - **Navigation** — grid A* pathfinding, kinematics-aware following, walkability classification.
 - **Gathering** — log/tree harvesting with reachable-target selection.
-- **Crafting & smelting** — 2×2 and 3×3 recipes, furnace control, charcoal. See [17 workstation cases and 30 fresh-world attempts](../research/fabric/README.md).
+- **Crafting & smelting** — inventory management, 2×2 and 3×3 recipes, furnace control and charcoal.
 - **Block interaction** — break / place with reach/occlusion handling and tool selection.
 - **Survival reflex** — eat, surface when air runs low, then look for a connected route to dry land.
 - **Combat reflex** — fight or flee based on health, equipment, the selected threat and group size. See the [survival and combat field notes](field-notes.md) for controlled runs and limits.
 - **Motion authority** — a single writer for movement, look, and interaction, with smoothed route following and replay-pinned baselines.
 - **Descent & recovery** — mine-through descent, controlled safe-fall, fluid-breach sealing, a mining-workspace lifecycle, and canonical surface return.
 - **Spatial memory** — trajectory-retrace returns, a mined-region atlas, and per-world memory that survives across commands.
-- **Opportunity layer** — bounded village and iron-golem detours that resume the interrupted objective.
-- **Inventory management, look control, staircase descent.**
+- **Optional detours** — [evaluate village and iron-golem opportunities](#optional-detours-and-world-memory) while pursuing a mission.
 
 ## Pinned stack
 
@@ -45,8 +40,7 @@ integrated singleplayer.
 - Fabric Loader `0.19.2`, Fabric API `0.116.12+1.21.1`, Fabric Loom `1.13.4`
 - Gradle wrapper `8.14.3`, Java `21`
 
-Set `JAVA_HOME` to a JDK 21 installation before invoking the wrapper. The
-repository deliberately does not track a machine-specific `org.gradle.java.home`.
+Set `JAVA_HOME` to a JDK 21 installation before invoking the wrapper.
 
 ## Try the client from a fresh checkout
 
@@ -100,8 +94,8 @@ $body = "instanceId:fabric-dev`n" + '{"type":"look_sequence","steps":[{"yaw":45,
 Invoke-RestMethod -Method Post -Uri "$base/command" -ContentType 'text/plain' -Body $body
 ```
 
-Return to the game. The stub logs completion after it observes both angles.
-An accepted command alone only means the stub queued it. Check the result
+Return to the game. An accepted command means the stub queued it.
+The stub logs completion after it observes both angles. Check the result
 with `((Invoke-WebRequest $statusUrl).Content | ConvertFrom-Json).completed`.
 Use Toggle Bot to take back control. The stub keeps pending commands while
 you drive manually. Close the client and stop the stub with Ctrl+C to clear them.
@@ -126,53 +120,95 @@ If verification times out (`startTimeoutMs`, default and maximum 10,000 ms),
 the stub reports `setup_failed` without starting the trial or recording
 route samples. This checks placement only. A route may still be blocked.
 
-### Provider-free Phase-A descent lifetime
+## Run a mission without a model
 
-The provider-free mission entrypoint is `brain/fabric-brain-mission.js`.
-For a full Phase-A mission, normal descent toward Y=16 declares its bounded
-execution allowance when the command is issued: 15 seconds plus 12 seconds
-per depth step, with at most 20 steps (255 seconds). Polling and combat/survival
-interruptions do not renew that deadline. A completion must identify the held
-command before its remaining allowance can be retired.
+The default mission (Phase A) asks the bot to obtain an iron pickaxe and
+equip all four pieces of iron armor. The [planner](brain/mission-planner.js)
+also requires food above 6 out of 20 to finish.
 
-This is an explicit configuration, not a change to the defaults. Set both
-existing transport caps in the environment inherited by the brain and client:
+**1. Switch brains.** Close the client and stop the stub. Run `npm ci` once
+at the repository root. From `fabric-client/`, apply these settings in
+**both** PowerShell terminals. Clearing the goal selects the default mission.
 
 ```powershell
 $env:MCBOT_FABRIC_MISSION = '1'
+$env:MCBOT_FABRIC_MISSION_GOAL = $null
 $env:MCBOT_FABRIC_OPPORTUNITY_MODE = 'off'
 $env:MCBOT_FABRIC_STRATEGY_MODE = 'off'
 $env:MCBOT_FABRIC_DEEPSEEK_MAX_TTL_MS = '255000'
 $env:MCBOT_FABRIC_BRAIN_MAX_TTL_MS = '255000'
 ```
 
-To try the autonomous mission, first close the client and stop the stub.
-Run `npm ci` at the repository root once for the mission brain's dependencies.
-From `fabric-client/`, apply the settings above in **both** terminals. Start
-`node brain/fabric-brain-mission.js` in the first and relaunch the client as
-in step 2 in the second. This brain starts making its own decisions as soon
-as it receives snapshots. Use a disposable world. The camera command and
-`/status` example above are specific to the stub.
+For a different goal, set `MCBOT_FABRIC_MISSION_GOAL` in the brain terminal
+to `iron_pickaxe` or `diamond` before launch. These require the corresponding
+pickaxe and food above 6. Both use the ordinary 45-second descent allowance.
 
-The brain's default maximum is 15,000 ms and the client's is 500 ms. A full-depth
-descent cannot fit those defaults: the mission stops with
-`mission:descent_lifetime_cap_insufficient` instead of silently raising either
-cap. A shallower descent uses its smaller calculated allowance. Higher caps do
-not increase the 255-second limit; non-Phase-A goals and other mission actions
-retain their existing lifetime rules.
+**2. Start the mission.** Run `node brain/fabric-brain-mission.js` in the
+first terminal and `.\gradlew.bat runClient` in the second. Bind Toggle Bot
+before entering a new disposable Survival world with normal terrain.
+The brain starts choosing actions as soon as it receives snapshots.
 
-Check the **client JVM**, not just the shell environment: a nonblank
-`-Dmcbot.brainMaxTtlMs` property takes precedence over
-`MCBOT_FABRIC_BRAIN_MAX_TTL_MS`. Leave that override absent, or set it to the
-same intended cap. A malformed or nonpositive property falls back to 500 ms,
-not to the environment value; a blank property permits the environment lookup.
-The brain cannot inspect the other process's JVM properties. A mismatched
-override can therefore shorten the received command despite aligned brain
-environment settings; the client's existing TTL clamp remains authoritative.
+**3. Follow progress.** Watch the brain terminal for `mission.objective.chosen`.
+Look for `mission.done` to confirm success or `mission.aborted` to see the
+objective and reason for stopping. An aborted command can also carry
+`missionDone: true`.
 
-Configuration alone is not qualification. The policy changes no reach,
-excavation, survival, route or retry authorization. It does not complete the
-Phase-A gate or establish dragon readiness; `northStarEligible=false`.
+The mission brain exposes `/metrics`. The earlier `/status` and camera
+examples are specific to the stub. To check model use, run this in a
+third PowerShell terminal.
+
+```powershell
+$metrics = Invoke-RestMethod 'http://127.0.0.1:8765/metrics'
+$metrics.config.providerEnabled
+$metrics.providerAttemptCount
+```
+
+Expect `False` and `0` throughout this run.
+
+In [30 historical attempts across six builds](../research/fabric/README.md),
+four runs recorded an iron pickaxe craft and none finished the full mission.
+The 17 controlled workstation cases on that page test individual actions
+such as opening a furnace with a full hotbar.
+
+### Provider-free Phase-A descent lifetime
+
+The two caps above let the brain issue a [descent toward Y=16](brain/descent-lifetime.js)
+with 15 seconds plus 12 seconds per depth step, up to 20 steps (255 seconds).
+Polling and survival interruptions preserve the original deadline.
+Shallower descents get less time. Raising the caps further leaves the
+255-second limit in place.
+
+Without those settings the brain defaults to 15,000 ms and the client to
+500 ms. If the required time exceeds either configured cap, the brain
+logs `mission.aborted` with reason `descent_lifetime_cap_insufficient`.
+If the client stops sooner, check the JVM property `-Dmcbot.brainMaxTtlMs`.
+A nonblank value overrides the client environment variable. Invalid or
+nonpositive values fall back to 500 ms. The brain cannot see the client's
+JVM settings.
+
+### Optional detours and world memory
+
+Choose the same `MCBOT_FABRIC_OPPORTUNITY_MODE` in **both terminals**
+before launch. Keep `MCBOT_FABRIC_STRATEGY_MODE` set to `off`.
+
+| Mode | Behavior |
+| --- | --- |
+| `off` (default) | Skip opportunity scanning and ranking. |
+| `shadow` | Observe and rank opportunities while the mission follows its original plan. |
+| `active` | Allow a detour after the route and execution checks pass. |
+
+Both `shadow` and `active` can save [memory](brain/mission-world-memory.js)
+by world, dimension and mission under `~/.mcbot/fabric-world-memory`.
+To isolate a trial from earlier observations, run this in the brain
+terminal before starting Node. Reuse the same directory only when you
+want the next run to see the saved observations.
+
+```powershell
+$env:MCBOT_FABRIC_WORLD_MEMORY_ROOT = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+```
+
+Check `opportunity.memory.session_loaded` for persistence eligibility
+and `opportunity.shadow.evaluated` for the planner's assessment.
 
 ### Do-not-touch regions
 
@@ -180,7 +216,7 @@ The live client can protect exact blocks or inclusive cuboids with
 `MCBOT_FABRIC_DO_NOT_TOUCH_REGIONS`. Set it before starting the client.
 Each entry is scoped to the opaque `world-v1-...` identity in the
 `world_action.identity` startup log and an exact dimension. A point uses
-`<world-id>|<dimension>@<x>,<y>,<z>`; a cuboid appends
+`<world-id>|<dimension>@<x>,<y>,<z>`. A cuboid appends
 `..<x>,<y>,<z>`. Replace the placeholder with your world's ID.
 
 ```powershell
@@ -192,8 +228,7 @@ $env:MCBOT_FABRIC_DO_NOT_TOUCH_REGIONS = @(
 .\gradlew.bat runClient
 ```
 
-The policy is parsed once at startup and held as an immutable snapshot; no
-file I/O occurs on the render tick. The final interaction authority checks the
+The client reads the policy once at startup. The final interaction authority checks the
 current world/dimension and actual target immediately before every block break
 or block use. Placement checks both the clicked reference block and the
 destination. Malformed/unreadable policy state, missing live geometry, or a
@@ -210,6 +245,17 @@ also denies the whole batch. The client checks this before enqueueing and again
 on the integrated-server thread before each command executes.
 
 ## Try the planners offline
+
+Start with a [simulated full mission](brain/mission-orchestrator.test.mjs)
+using Node.js alone. From `fabric-client/`, try the crafting and equipping
+sequence with a mock planner.
+
+```sh
+node --test --test-name-pattern="a perfect planner drives the sim" brain/mission-orchestrator.test.mjs
+```
+
+The [simulation](brain/mission-sim.js) models inventory changes. It skips
+physical movement, terrain and interaction timing.
 
 The Fabric client uses [voxel-pathfinding 0.3.0](https://github.com/VasilisDragon/voxel-pathfinding/releases/tag/v0.3.0).
 Gradle downloads the pinned JAR, checks its SHA-256 and bundles it in the mod.
@@ -263,7 +309,6 @@ On macOS or Linux use `./gradlew` in place of `.\gradlew.bat`.
 
 ## Entrypoint
 
-`McbotFabricClient` owns the tick loop and wires the components together; it is
-a large class being progressively decomposed into the surrounding planners and
-controllers (the capabilities above are the separated, individually-tested
-pieces).
+[McbotFabricClient](src/main/java/com/mcbot/fabricclient/McbotFabricClient.java)
+runs the tick loop. The [mission brain](brain/mission-brain.js) connects
+player snapshots to the [objective planner](brain/mission-orchestrator.js).

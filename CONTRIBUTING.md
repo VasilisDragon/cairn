@@ -1,219 +1,120 @@
-# Contributing
+# Contributing to Cairn
 
-Architecture and conventions for contributors to Cairn.
+Start with the [offline replay](README.md#quick-start) to see how the
+project checks an agent's decisions. For the headless Mineflayer bot, run
+`npm ci` at the repository root. The [Fabric client](fabric-client/README.md#build-and-test)
+has separate Node and Java tests.
 
-For project overview, status, and setup, see the [README](README.md).
+## Where to make a change
+
+| If you are changing… | Start with… | Check… |
+| --- | --- | --- |
+| What the advisor can request | [Skill schema](src/skills/schema.js) and [prompt](src/advisor/prompts.js) | [Advisor tests](test/offline/advisor_planner.test.js) |
+| Whether a plan can run now | [Activation checks](src/advisor/plan_guard.js) | [Calibration cases](reports/README.md#advisor-calibration) |
+| A skill's execution or recovery | [Skill registry](src/skills/index.js) and [queue](src/executor/queue.js) | [Interruption examples](research/state-machines.md) |
+| Survival and movement | [Reactive controller](src/reactive/reactive.js) and [pathfinder owner](src/control/pathfinder.js) | `npm run test:grep` and the relevant [offline tests](test/offline/) |
+| Crafting, detour scoring or voxel search | [Standalone libraries](README.md#standalone-libraries) | Test the change in its library and the integration in Cairn. |
+
+Run `npm run check`, `npm run test:unit` and `npm run test:grep` for
+Mineflayer changes. See [resource controls](docs/resource-controls.md)
+if another run is active. In your PR, describe the behavior that changed,
+how to reproduce it and which checks you ran. Distinguish simulated
+inputs from recorded runs. Leave local settings, raw logs, credentials
+and unrelated generated reports out of the diff.
 
 ## Architecture contract
 
-Three loops, three frequencies, three trust levels. A fourth humanization
-layer is planned but does not give the LLM direct control. The LLM is a
-**planner only** — it emits structured skill calls from a frozen
-vocabulary. It never writes or runs code, never drives the bot directly,
-never touches the reactive loop. This contract is the entire point of
-the project; do not violate it for convenience.
+The [architecture diagram](README.md#architecture) shows three loops.
 
-### 1. Reactive loop — every physics tick, no LLM, hardcoded
-
-The "DO NOT DIE" layer. A finite state machine with hard interrupt
-priority over everything else.
-
-Responsibilities:
-- Auto-eat when hunger drops.
-- Flee / retreat or engage when a hostile is in range (configurable).
-- Abort movement near void / lava / fall hazards.
-- Emergency disconnect (logout) on critical health when no safe option
-  exists.
-
-The LLM is never in this loop. It is too slow and too unreliable to be
-trusted with survival. Death-avoidance is a coded guarantee.
-
-### 2. Skill executor loop — per-action, deterministic
-
-Executes exactly one skill at a time from a sequential queue.
-
-Every skill returns:
-
-```js
-{ ok: boolean, reason: string, state: <world-state snapshot> }
-```
-
-Skills are thin wrappers over the Mineflayer plugin ecosystem. The
-reactive loop can interrupt and pause the active skill.
-
-### 3. Advisor loop — DeepSeek, on skill-failure or mission checkpoint
-
-Consumes a compact world-state snapshot, compares current state against
-the goal, decomposes the goal into an ordered queue of skill calls, and
-re-plans whenever a skill reports `ok: false` or a real mission
-condition forces a replan.
-
-- Default frontier model is `deepseek-v4-pro`. Verified against DeepSeek
-  API docs on 2026-05-24 in `docs/deepseek-model-verification.md`.
-- DeepSeek reasoning/thinking output is allowed. The strict JSON
-  contract applies to the final planner-consumed answer, not to
-  provider-side reasoning tokens.
-- Calls are deliberately fewer, smarter, and slower than the earlier
-  v4-flash loop. Do not design around cheap high-frequency polling.
-- Planner-consumed output is **strict JSON only** (an ordered list of
-  skill calls), no prose.
-- Every plan is validated against the skill schema; malformed output is
-  rejected with a repair request.
-- Keep the context tight.
-
-### 4. Humanization layer — planned, deterministic, gated
-
-When `MCBOT_HUMANIZE=1`, executor intent passes through a deterministic
-humanization layer before Mineflayer actions: bounded aim curves,
-vanilla-limited rotation and reach, plausible click cadence, reaction
-delay distributions, movement entropy, idle behavior, and occasional
-corrected mistakes. Critical survival reflexes are exempt from delay
-but logged for audit. This layer must satisfy anti-cheat invariants and
-is not a public-server bypass feature.
+- **Survival** runs every physics tick. It can preempt work to escape a
+  hazard, eat, engage or flee, or disconnect on critical health. Keep it
+  independent of model latency. A reflex can still fail in a difficult world.
+- **Execution** runs one skill at a time. A normal result includes
+  `ok`, `reason` and a snapshot in `state`. A preempted skill can save
+  progress in `ctx.callState`. Verify the current world before repeating
+  any action that may already have succeeded.
+- **Advice** turns a goal and a compact [snapshot](src/state/snapshot.js)
+  into a JSON object with a `plan` array. The [agent](src/advisor/agent.js)
+  can ask for a new plan after a failure. Validate each proposal against
+  the skill contract and recheck the world before activation. Keep direct
+  movement, inventory access and survival decisions in code.
 
 ## Frozen skill vocabulary
 
-These names and their parameter schemas are a contract DeepSeek plans
-against. Adding or changing a skill means updating **both** the schema
-and the advisor system prompt.
+The [schema](src/skills/schema.js) defines parameters, validates calls and
+renders the skill list in the system prompt. The advisor can propose the
+following skills when the current activation policy permits them.
 
-| Skill | Purpose |
-|---|---|
-| `observe` | Refresh and return a world-state snapshot. |
-| `goto` | Pathfind to a coordinate, entity, or named block. |
-| `collect` | Mine N of a target block (handles tool selection and pickup via mineflayer-collectblock). |
-| `deposit` | Deposit items into a target chest. |
-| `craft` | Craft an item by recipe name and count, using a crafting table if needed. |
-| `equip` | Equip an item into a slot (hand, head, chest, legs, feet, off-hand). |
-| `flee` | Move away from a position or entity for a duration / distance. |
-| `logout` | Disconnect cleanly. |
-| `build_from_schematic` | Place blocks from a schematic at an anchor. **Stub in early phases.** |
+| Purpose | Skills |
+| --- | --- |
+| Inspect and move | `observe`, `goto`, `flee` |
+| Gather and handle items | `collect`, `deposit`, `equip`, `consume` |
+| Craft and build | `craft`, `smelt`, `place`, `build_from_schematic` |
+| Fish | `fish_until`, `fish_and_deposit` |
+| Mine and upgrade tools | `mine_until`, `mine_and_return`, `mine_with_progression`, `excavate_shaft` |
 
-Every skill returns `{ ok, reason, state }`. The full parameter schema
-lives in `src/skills/schema.js` and is the source of truth for both
-validation and the advisor system prompt.
+- For `craft`, `params.count` counts recipe executions. A request for three runs of the
+  oak plank recipe consumes three logs and produces twelve planks.
+- [Schematic planning](src/skills/build_from_schematic.js) requires
+  `dryRun: true`. It accepts inline blocks, local JSON or Sponge `.schem`
+  files and checks material needs and placement order. Live schematic
+  placement and Litematic parsing are unimplemented.
+- The runtime alone schedules `place_workstation`, `recover_drops` and
+  `logout`. Keep those skills out of model proposals.
 
-## World-state snapshot
-
-A compact structured JSON object regenerated each tick the advisor needs
-it. This is what gets fed to DeepSeek.
-
-Fields:
-- `position` — `{ x, y, z, dimension }`
-- `health`, `food`, `saturation`
-- `inventory` — summarized: array of `{ name, count }`, grouped
-- `nearbyHostiles` — array of `{ name, distance }` (capped)
-- `timeOfDay` — `day | night | dusk | dawn`
-- `currentSubtask` — string or null
-- `remainingQueue` — array of skill calls
+When adding a skill, update its definition, register the executor in
+[src/skills/index.js](src/skills/index.js) and test both an accepted call
+and an invalid one. Check what the advisor can actually see with
+`skillSchemaForPrompt()`.
 
 ## Account regimes
 
-`account.regime` selects between two operational modes.
+The [account resolver](src/account_regime.js) recognizes two modes.
 
-**Regime A — test / private-LAN** (default for all development):
-- Uses an offline account with `auth: "offline"`.
-- No Microsoft credentials, no risk of session conflict with a real
-  account.
+| `account.regime` | Connection |
+| --- | --- |
+| `test` (default) | Offline authentication with the configured username, normally `MCBot`. |
+| `production` | Microsoft authentication. Set `minecraft.username` to your account username and sign out of your regular client before starting Cairn. |
 
-**Regime B — production / online-auth**:
-- Uses a Microsoft/Mojang-authenticated account.
-- Operator must log out of their normal client before starting the bot
-  until the Fabric handoff bridge ships.
-- Online auth relies on Mineflayer/Microsoft token caching and never
-  stores plaintext credentials.
-- If the same account logs in elsewhere and kicks the bot, the kick
-  reason is detected and reconnect is refused for a configurable
-  cooldown, default 60s. This handler is Regime-B-only and does not run
-  for `auth: "offline"`.
-- Clean take-back: `!logout` from a recognized authority channel and
-  SIGINT graceful disconnect.
+A duplicate-login kick in production triggers a reconnect cooldown of
+60 seconds by default. Use Ctrl+C for a graceful shutdown. Keep account
+details in local configuration. Both modes use the same
+[remote server requirement](docs/resource-controls.md#phase-1-local-paper-boundary).
+
+### Optional behavior shaping
+
+The [bot constructor](src/bot.js) checks for a `private` regime before
+installing the timing wrapper. The resolver maps that value to `test`.
+Neither supported mode enables the wrapper. Treat
+[behavior shaping](src/behavior_shaping/) as experimental code.
 
 ## Pathfinder ownership
 
-There is exactly one shared `bot.pathfinder` per bot. All writes to it
-go through `bot.pathfinderOwner` (`src/control/pathfinder.js`). Direct
-calls to `bot.pathfinder.setGoal` / `setMovements` / `stop` anywhere
-outside that file are bugs.
+Use [the pathfinder owner](src/control/pathfinder.js) for every change
+to movement goals. Each bot shares one pathfinder.
 
-Contract:
-- Reactive always outranks skills. `acquire('reactive')` always succeeds
-  and preempts any skill holder by aborting its `AbortController` and
-  calling `bot.pathfinder.stop()` (mineflayer-collectblock catches the
-  resulting `PathStopped` cleanly; direct-setGoal skills observe their
-  signal aborting).
-- `acquire('skill')` returns `null` if reactive holds the token; the
-  skill returns `{ preempted: true, ... }` and the executor resumes it
-  after the quiescence debounce (`config.reactive.resumeDebounceMs`).
-- Skills carry `ctx.callState` across preempt/resume cycles. Fungible-
-  target skills (`collect`, `goto{block}`) maintain a per-target
-  interruption counter and exclude targets after
-  `config.reactive.maxInterruptionsPerTarget` preempts; locked-target
-  skills (`goto{xyz}`, `goto{entity}`, `deposit`, `craft`, `flee`)
-  resume the same target indefinitely and escalate to the advisor only
-  on real failure.
+- When the reactive controller takes ownership, it aborts the active
+  skill's signal and stops the current path. A skill that tries to acquire
+  ownership during this interval receives `null`. Return
+  `{ preempted: true }` and let the executor wait for a quiet interval.
+- Recheck the target when a skill resumes. A collector can exclude a
+  repeatedly interrupted block and try another. A chest or crafting table
+  can be tied to an earlier inventory operation. Preserve the chosen
+  position and check access again.
+- Release ownership through the returned handle. A stale release must
+  leave the newer owner's movement intact.
 
-The token logic is intentionally minimal today (reactive-vs-skill
-priority only). Richer arbitration (skill-vs-skill, fairness, lanes) is
-a drop-in change to `src/control/pathfinder.js`, not a hunt across call
-sites.
+## Known limits
 
-## Safety posture
+The [reactive controller](src/reactive/reactive.js) can detect nearby
+hazard blocks. The separate response to the player already being on fire
+remains deferred. The [dig-time notes](docs/dig-time-corrections.md)
+explain why some ore measurements need a local correction.
 
-- The advisor never executes arbitrary code and never touches the
-  reactive loop.
-- The only thing crossing the LLM boundary is **validated, schema-
-  conforming skill calls in** and a **world-state snapshot out**.
-- All LLM output is validated before any skill runs. Malformed output
-  is rejected and re-prompted; partial or unknown skills never execute.
-- The reactive loop has hard interrupt priority. It pauses the executor
-  and the advisor when triggered.
+## Logging and observations
 
-## Known limitations
-
-- **Fire hazard is not handled.** Mineflayer 4.37 exposes
-  `entity.crouching` and `entity.elytraFlying` from the shared_flags
-  byte but not the on-fire bit. Health-delta detection has too many
-  false positives, so the fire branch is a follow-up.
-- **`build_from_schematic` functional correctness** is out of scope; the
-  skill is a stub in the published vocabulary.
-
-## Logging conventions
-
-- All logs go through `src/logger.js` (pino-style JSON to stdout when
-  not a TTY; pretty when TTY).
-- Required event fields: `t` (ISO time), `lvl`, `loop` (reactive |
-  executor | advisor | bot | startup), `evt`, plus event-specific
-  fields.
-- Every state transition, every skill `invoke` / `result`, every
-  advisor `plan` / `validate` / `replan` is logged. No silent paths.
-- Heavy structured logging is intentional, not debt — it is how the
-  bot's behavior is observed.
-
-## Decision log
-
-- **MC version:** 1.21.11. Empirically verified that
-  minecraft-data 3.110.2 has 1.21.11 with all blocks, items, foods, and
-  recipes used by Cairn, and that mineflayer 4.37.1 plus all six
-  plugins load cleanly on `version: "1.21.11"`.
-- **Base choice:** fresh build on raw Mineflayer plus the listed
-  plugins. `mindcraft-ce` was deliberately not used as a base — its
-  "LLM writes and executes commands" loop conflicts with the
-  advisor-only, frozen-vocabulary, no-code-execution contract; bending
-  it would be more work than greenfield.
-- **Advisor model:** `deepseek-v4-pro` — official-doc verified frontier
-  default. Reasoning/thinking output may exist; final planner content
-  must be strict JSON.
-- **Loop frequency:** fewer, smarter, slower advisor calls. Prefer
-  cached validated plans unless a real failure or mission condition
-  forces a replan, especially as the cost ceiling approaches.
-
-## Conventions
-
-- State the expected behavior of a code path in one sentence before
-  debugging a symptom in it. If that sentence cannot be written, that
-  is the first thing to figure out.
-- When troubleshooting interactively, send one diagnostic at a time and
-  observe the response before pre-writing fix branches for outcomes
-  that have not happened yet.
-- Commit in logical chunks with messages that describe the change.
+Use [the project logger](src/logger.js). Events include the time (`t`),
+level (`lvl`), loop, event name (`evt`) and fields specific to the action.
+Log the decision, interruption and result so someone can tell whether a
+skill finished or only started. Follow the [data handling guidance](docs/authorized-use-and-scope.md)
+when sharing evidence.

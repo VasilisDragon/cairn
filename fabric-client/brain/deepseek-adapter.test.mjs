@@ -783,6 +783,15 @@ async function navigationFixture(t) {
     assert.equal(response.status, status, text);
     return JSON.parse(text.split('\n')[1]);
   }
+  async function nextClockTick() {
+    const start = Date.now();
+    const deadline = performance.now() + 1000;
+    while (Date.now() <= start) {
+      assert.ok(performance.now() < deadline, 'wall clock did not advance within one second');
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    return Date.now();
+  }
   const expectedStart = { x: 4.5, y: 72, z: -3.5 };
   const pose = { ...expectedStart, onGround: true, touchingWater: false, yaw: 0, pitch: 0 };
   return {
@@ -791,9 +800,11 @@ async function navigationFixture(t) {
       expectedStart, setupCommands: ['tp @p 4 72 -4'], setupSettleMs: 0, ...fields,
     }, status),
     observe: async (fields = {}) => {
-      // ClientSnapshot.capturedAtMs is the local wall clock on a later tick.
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      return post('/intent', { ...pose, capturedAtMs: Date.now(), ...fields });
+      // Keep the capture strictly between the previous reply and this request.
+      // A short timer alone can fire in the same wall-clock tick on Windows.
+      const capturedAtMs = await nextClockTick();
+      await nextClockTick();
+      return post('/intent', { ...pose, capturedAtMs, ...fields });
     },
     status: async () => (await fetch(base + '/status?instanceId=nav')).json(),
   };

@@ -269,10 +269,17 @@ least 45 seconds and 15% over the direct plan. Cairn checks actual inventory
 before crediting a pickup. The [warehouse example](https://github.com/VasilisDragon/opportunity-route-planner/blob/v0.1.0/examples/warehouse.mjs)
 shows the same decision outside Minecraft.
 
-Run `npm ci` at the repository root once for the route tests. The lockfile
-pins the release archive and its integrity hash.
+Run the full Fabric brain suite from the **repository root** on Windows
+or Linux. It uses local test servers and needs no Minecraft client or
+model credentials. The runner uses the same [local port checks](../docs/resource-controls.md#phase-1-local-paper-boundary)
+as the root offline suite.
 
-Run these from `fabric-client/` without starting the client. The Java tests
+```sh
+npm ci
+npm run test:brain
+```
+
+Run the individual examples below from `fabric-client/`. The Java tests
 need the Gradle dependencies available locally or a connection to fetch them.
 
 * **3D navigation.** [Two recorded pickups](src/test/java/com/mcbot/fabricclient/Nav3DCollectCorpusTest.java)

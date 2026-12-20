@@ -169,6 +169,19 @@ test('mine_and_return mines visible ores, returns to the chest, and deposits min
   assert.equal(harness.bot.containerClosed, true);
 });
 
+test('mine_and_return only includes buried ore on request', async () => {
+  const harness = makeHarness([{ name: 'coal_ore', position: pos(2, 48, 0) }]);
+  const params = { count: 1, ores: ['coal_ore'], returnChest: { x: 3, y: 64, z: 0 } };
+  const blocked = await runMineAndReturn(harness.bot, params, ctx());
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.diagnostic.suggestion, 'shaft_mining');
+  assert.deepEqual(harness.collected, []);
+
+  const result = await runMineAndReturn(harness.bot, { ...params, allowBuriedTargets: true }, ctx());
+  assert.equal(result.ok, true);
+  assert.deepEqual(harness.deposited, [{ name: 'coal', count: 1 }]);
+});
+
 test('mine_and_return can resume directly into deposit without mining again', async () => {
   const harness = makeHarness([], { inventory: { diamond: 1 } });
   const callState = {

@@ -14,7 +14,7 @@ import {
   readBotInventoryCounts,
 } from '../state/materials.js';
 import { validateSkillCall } from './schema.js';
-import { run as runCollect } from './collect.js';
+import { isOreLike, run as runCollect } from './collect.js';
 import { run as runCraft } from './craft.js';
 import { run as runEquip } from './equip.js';
 import { run as runExcavateShaft } from './excavate_shaft.js';
@@ -160,7 +160,7 @@ function initializeMission(bot, params, normalized, ctx) {
     finalOres: missionTargets.ores,
   });
   if (!compiled.ok) return compiled;
-  const finalCall = compileFinalCall(params, missionTargets);
+  const finalCall = compileFinalCall(params, missionTargets, Number.isInteger(compiled.finalDepthCallIndex));
   const finalValid = validateSkillCall(finalCall);
   if (!finalValid.ok) return { ok: false, reason: `invalid generated final mining call: ${finalValid.reason}` };
   const postCalls = compilePostMiningCalls(craftSplit.postMiningCrafts, {
@@ -343,6 +343,7 @@ function compilePreparationStep(step, params, mission = {}) {
         skill: 'mine_until',
         params: compactParams({
           ores: [step.block],
+          allowBuriedTargets: params.allowBuriedTargets,
           count: positiveCount(step.count, 1),
           maxDistance: params.prepMaxDistance ?? params.maxDistance,
           maxAttempts: params.prepMaxAttempts ?? Math.max(positiveCount(step.count, 1), positiveCount(step.count, 1) * DEFAULT_PREP_ATTEMPT_MULTIPLIER),
@@ -457,12 +458,13 @@ function compilePreparationStep(step, params, mission = {}) {
   return { ok: false, reason: `unsupported progression action "${step.action}"` };
 }
 
-function compileFinalCall(params, normalized) {
+function compileFinalCall(params, normalized, afterDepthShaft) {
   const skill = params.returnChest ? 'mine_and_return' : 'mine_until';
   return {
     skill,
     params: compactParams({
       ores: normalized.ores,
+      allowBuriedTargets: params.allowBuriedTargets ?? afterDepthShaft,
       count: normalized.count,
       durationMs: normalized.durationMs,
       maxAttempts: params.maxAttempts,
@@ -829,6 +831,7 @@ function compactResult(result) {
     ...(typeof result.ok === 'boolean' ? { ok: result.ok } : {}),
     ...(result.preempted === true ? { preempted: true } : {}),
     ...(result.reason ? { reason: result.reason } : {}),
+    ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
     ...(Number.isFinite(result.minedTargetCount) ? { minedTargetCount: result.minedTargetCount } : {}),
     ...(result.minedCounts ? { minedCounts: result.minedCounts } : {}),
     ...(result.minedBlocks ? { minedBlocks: result.minedBlocks } : {}),
@@ -911,10 +914,6 @@ function positiveCount(value, fallback) {
 
 function isPickaxe(name) {
   return String(name || '').endsWith('_pickaxe');
-}
-
-function isOreLike(name) {
-  return String(name || '').endsWith('_ore') || name === 'ancient_debris';
 }
 
 function snapshot(bot, ctx, params) {

@@ -1,6 +1,6 @@
 import buildSnapshot from '../state/snapshot.js';
 import { countItems, planToolForBlock, readBotInventoryCounts } from '../state/materials.js';
-import { run as runCollect } from './collect.js';
+import { isOreLike, run as runCollect } from './collect.js';
 
 const DEFAULT_MAX_DISTANCE = 64;
 const DEFAULT_MAX_ATTEMPTS = 32;
@@ -72,6 +72,7 @@ export async function run(bot, params = {}, ctx = {}) {
       ctx,
       state,
       maxDistance: params.maxDistance ?? DEFAULT_MAX_DISTANCE,
+      allowBuriedTargets: params.allowBuriedTargets === true,
       maxAttempts: target.maxAttempts,
       deadlineAtMs,
     });
@@ -82,6 +83,12 @@ export async function run(bot, params = {}, ctx = {}) {
     }
     if (!round.ok) {
       if (round.noVisibleTargets) {
+        if (round.buried && (target.count || !state.minedTargetCount)) {
+          return failed(bot, ctx, round.buried.reason, {
+            ...mineSummary(state),
+            diagnostic: round.buried.diagnostic,
+          });
+        }
         stopReason = round.blockedByTool ? 'no-harvestable-visible-targets' : 'no-visible-targets';
         break;
       }
@@ -125,6 +132,7 @@ export async function run(bot, params = {}, ctx = {}) {
 async function collectOneVisibleOre(bot, targets, opts) {
   const { ctx, state, maxDistance, maxAttempts, deadlineAtMs } = opts;
   const noMoreReasons = {};
+  let buried = null;
 
   for (const target of targets) {
     if (ctx.signal?.aborted) return preempted(bot, ctx, 'reactive preempt during mine_until');
@@ -150,6 +158,7 @@ async function collectOneVisibleOre(bot, targets, opts) {
       count: 1,
       maxDistance,
       progressItems: target.progressItems,
+      allowBuriedTargets: opts.allowBuriedTargets,
       finishTree: false,
     }, {
       ...ctx,
@@ -173,6 +182,10 @@ async function collectOneVisibleOre(bot, targets, opts) {
     }
 
     const reason = String(result?.reason || 'collect failed');
+    if (result?.diagnostic?.suggestion === 'shaft_mining') {
+      buried ??= { reason, diagnostic: result.diagnostic };
+      continue;
+    }
     if (reason.startsWith(`no more ${target.block}`)) {
       noMoreReasons[target.block] = reason;
       continue;
@@ -184,6 +197,7 @@ async function collectOneVisibleOre(bot, targets, opts) {
     ok: false,
     blockedByTool: Object.keys(state.toolBlockedTargets || {}).length > 0,
     noVisibleTargets: true,
+    buried,
     reason: `mine_until found no visible ore targets (${Object.values(noMoreReasons).join('; ') || 'no targets scanned'})`,
   };
 }
@@ -284,10 +298,6 @@ function mergeCounts(target, counts) {
     target[name] = (target[name] || 0) + count;
   }
   return target;
-}
-
-function isOreLike(name) {
-  return String(name || '').endsWith('_ore') || name === 'ancient_debris';
 }
 
 function failed(bot, ctx, reason, extra = {}) {

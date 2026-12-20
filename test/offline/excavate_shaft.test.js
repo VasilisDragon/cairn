@@ -938,6 +938,7 @@ test('queued mining skips a stair support until a separate return reaches the su
   const ores = [support, spare, callerBlock];
   const mined = [];
   const bot = makeBot({
+    airBlocks: [key(spare.offset(1, 0, 0))],
     blocks: Object.fromEntries(ores.map(p => [key(p), 'coal_ore'])),
     afterDig({ target }) {
       if (target.name === 'coal_ore') mined.push(key(target.position));

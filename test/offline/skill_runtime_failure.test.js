@@ -328,7 +328,7 @@ async function collectFastDigDrop(dropPosition) {
         type: TEST_REGISTRY.blocksByName.diamond_ore.id,
         position: blocks.get(posKey(p)),
       }
-      : null),
+      : { name: 'air', position: p, boundingBox: 'empty' }),
     canDigBlock: () => true,
     dig: async (block) => {
       blocks.delete(posKey(block.position));
@@ -413,7 +413,7 @@ test('collect fast-dig waits briefly for delayed dropped item entities', async (
         type: TEST_REGISTRY.blocksByName.diamond_ore.id,
         position: blocks.get(posKey(p)),
       }
-      : null),
+      : { name: 'air', position: p, boundingBox: 'empty' }),
     canDigBlock: () => true,
     dig: async (block) => {
       blocks.delete(posKey(block.position));
@@ -479,7 +479,7 @@ test('collect retries nearby dropped items after collectBlock completes without 
         type: TEST_REGISTRY.blocksByName.diamond_ore.id,
         position: blocks.get(posKey(p)),
       }
-      : null),
+      : { name: 'air', position: p, boundingBox: 'empty' }),
     dig: async () => {
       throw new Error('fast dig should not run for this collectBlock recovery test');
     },

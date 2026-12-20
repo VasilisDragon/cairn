@@ -11,6 +11,7 @@ const MINE_PARAM_NAMES = Object.freeze([
   'count',
   'maxAttempts',
   'maxDistance',
+  'allowBuriedTargets',
 ]);
 
 const DEFAULT_RETURN_RESERVE_MS = 60000;
@@ -65,6 +66,7 @@ export async function run(bot, params = {}, ctx = {}) {
       reason: `mine_and_return returned after mining failure: ${state.mineFailure.reason || 'unknown'}`,
       ...summary,
       mineFailure: state.mineFailure,
+      ...(state.mineFailure.diagnostic ? { diagnostic: state.mineFailure.diagnostic } : {}),
       state: buildSnapshot(bot, ctx),
     };
   }
@@ -150,6 +152,7 @@ function compactMineResult(result) {
   if (!result || typeof result !== 'object') return base;
   return {
     ...base,
+    ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
     ...(Number.isFinite(result.minedTargetCount) ? { minedTargetCount: result.minedTargetCount } : {}),
     ...(result.minedCounts ? { minedCounts: sortCounts(result.minedCounts) } : {}),
     ...(result.minedBlocks ? { minedBlocks: sortCounts(result.minedBlocks) } : {}),

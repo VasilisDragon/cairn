@@ -80,7 +80,7 @@ const TREE_CLUSTER_CLEANUP_MULTIPLIER = 1.5;
 const LOG_COLLECTION_MOVEMENT_POLICY = Symbol('logCollectionMovementPolicy');
 const PROTECTED_BLOCK_POLICY = Symbol('protectedBlockPolicy');
 const LOG_COLLECTION_OBSTRUCTION_COST = 100;
-const LOG_CLUSTER_NEIGHBORS = Object.freeze([
+const FACE_NEIGHBORS = Object.freeze([
   [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
 ]);
 const DROP_SOURCE_CACHE = new WeakMap();
@@ -148,6 +148,11 @@ export async function run(bot, params, ctx) {
         b = bot.blockAt(s.currentTarget);
       } catch (err) {
         return worldQueryFailure(bot, ctx, 'collect target validation', err);
+      }
+      if (b?.name === blockName && isOreLike(blockName) && params.allowBuriedTargets !== true) {
+        const exposure = inspectSurfaceExposure(bot, s.currentTarget, { ...params, blockName });
+        if (exposure.error) return worldQueryFailure(bot, ctx, 'collect target validation', exposure.error);
+        if (!exposure.surfaceExposed) b = null;
       }
       const policy = collectModificationPolicy(s.currentTarget, {
         supportPosition: supportUnderPosition(bot.entity?.position),
@@ -819,7 +824,7 @@ function discoverLogCluster(bot, blockName, anchor, opts = {}) {
     if (!block || block.name !== blockName) continue;
     keys.add(key);
 
-    for (const [dx, dy, dz] of LOG_CLUSTER_NEIGHBORS) {
+    for (const [dx, dy, dz] of FACE_NEIGHBORS) {
       const next = new Vec3(current.x + dx, current.y + dy, current.z + dz);
       const nextKey = posKey(next);
       if (queued.has(nextKey) || distance(next, start) > maxRadius) continue;
@@ -1031,6 +1036,9 @@ async function chooseCollectCandidateForRun(bot, positions, opts = {}) {
   const reachable = await chooseSurfaceReachableCandidate(bot, candidates, opts);
   if (reachable.error) return { error: reachable.error };
   if (reachable.candidate) return { candidate: reachable.candidate };
+  if (isOreLike(opts.blockName) && reachable.reason === 'surface_candidates_not_pathable') {
+    return { candidate: null };
+  }
 
   const diagnostic = buildShaftMiningDiagnostic(candidates, opts);
   const reason = buildShaftMiningReason(diagnostic, opts);
@@ -1076,13 +1084,18 @@ function orderedCollectCandidates(positions, opts = {}) {
   return sortByDistance(candidates, origin, null);
 }
 
+export function isOreLike(name) {
+  return String(name || '').endsWith('_ore') || name === 'ancient_debris';
+}
+
 function requiresSurfaceReachability(opts = {}) {
   if (opts.allowBuriedTargets === true) return false;
   if (opts.reachabilityFilter === false) return false;
   const requested = opts.requestedName || opts.requested || null;
   const blockName = opts.blockName || null;
   const progressItems = Array.isArray(opts.progressItems) ? opts.progressItems : [];
-  return blockName === 'stone' && (requested === 'cobblestone' || progressItems.includes('cobblestone'));
+  return isOreLike(blockName) ||
+    (blockName === 'stone' && (requested === 'cobblestone' || progressItems.includes('cobblestone')));
 }
 
 async function chooseSurfaceReachableCandidate(bot, candidates, opts = {}) {
@@ -1096,9 +1109,16 @@ async function chooseSurfaceReachableCandidate(bot, candidates, opts = {}) {
   if (surfaceCandidates.length === 0) return { candidate: null, reason: 'no_surface_exposed_candidate' };
   const probeCount = Math.max(1, Number(opts.reachabilityProbeCount || SURFACE_REACHABILITY_PROBE_COUNT));
   const probeCandidates = surfaceCandidates.slice(0, probeCount);
+  let pending = null;
   for (const entry of probeCandidates) {
     const probe = probeReachability(bot, entry.position, opts);
     if (probe.error) return { error: probe.error };
+    // getPathTo returns after one planning tick. Let collection finish the
+    // search if no exposed ore has a confirmed path within the probe budget.
+    if (isOreLike(opts.blockName) && probe.status === 'partial') {
+      pending ??= { candidate: entry.position, exposure: entry.exposure, probe };
+      continue;
+    }
     if (probe.skipped || probe.reachable) {
       if (probe.skipped) {
         log.executor.debug('collect.reachability-probe-skipped', {
@@ -1121,17 +1141,27 @@ async function chooseSurfaceReachableCandidate(bot, candidates, opts = {}) {
     });
   }
 
-  return { candidate: null, reason: 'surface_candidates_not_pathable' };
+  return pending ?? { candidate: null, reason: 'surface_candidates_not_pathable' };
+}
+
+function hasOpenOreFace(bot, position) {
+  // A cave wall can have a solid roof. Only a known open neighbor counts.
+  return FACE_NEIGHBORS.some(([dx, dy, dz]) => {
+    const name = blockAtForExposure(bot, position.x + dx, position.y + dy, position.z + dz)?.name;
+    return name !== 'water' && SURFACE_PASSABLE_BLOCKS.has(name);
+  });
 }
 
 function inspectSurfaceExposure(bot, position, opts = {}) {
   const originY = Math.floor(opts.origin?.y ?? bot.entity?.position?.y ?? position.y);
   const tolerance = Number(opts.surfaceVerticalTolerance ?? SURFACE_REACHABILITY_VERTICAL_TOLERANCE);
   const topY = position.y + 1;
-  const verticalOk = Math.abs(topY - originY) <= tolerance;
+  const ore = isOreLike(opts.blockName);
+  const verticalOk = Math.abs((ore ? position.y : topY) - originY) <= tolerance;
   let above = null;
   let above2 = null;
   try {
+    if (ore) return { surfaceExposed: verticalOk && hasOpenOreFace(bot, position) };
     above = blockAtForExposure(bot, position.x, position.y + 1, position.z);
     above2 = blockAtForExposure(bot, position.x, position.y + 2, position.z);
   } catch (error) {
@@ -1195,7 +1225,7 @@ function buildShaftMiningDiagnostic(candidates, opts = {}) {
   const origin = opts.origin || {};
   return {
     candidatesFound: candidates.length,
-    deepestStoneY: ys.length > 0 ? Math.min(...ys) : null,
+    [isOreLike(opts.blockName) ? 'deepestOreY' : 'deepestStoneY']: ys.length > 0 ? Math.min(...ys) : null,
     surfaceY: Number.isFinite(origin.y) ? Math.floor(origin.y) : null,
     searchRadius: opts.maxDistance ?? null,
     suggestion: SHAFT_MINING_SUGGESTION,
@@ -1210,6 +1240,10 @@ function buildShaftMiningReason(diagnostic, opts = {}) {
   const requested = opts.requestedName || opts.requested || 'target';
   const source = opts.blockName || 'source';
   const radius = diagnostic.searchRadius ?? '?';
+  if (isOreLike(source)) {
+    return `no exposed ${requested} at the current level within ${radius} blocks of (${x},${y},${z}). ` +
+      `Found ${diagnostic.candidatesFound} ${source} candidates. Shaft mining capability required. suggestion: ${diagnostic.suggestion}`;
+  }
   return `no surface-exposed ${requested} within ${radius} blocks of (${x},${y},${z}); ` +
     `${diagnostic.candidatesFound} ${source} candidates found but all buried below surface. ` +
     `Shaft mining capability required. suggestion: ${diagnostic.suggestion}`;

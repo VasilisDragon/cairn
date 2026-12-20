@@ -153,6 +153,26 @@ test('mine_until mines visible ore targets in requested priority order', async (
   assert.deepEqual(harness.inventory, { coal: 1, raw_iron: 1 });
 });
 
+test('mine_until tries other ores before reporting buried targets and honors a deliberate retry', async () => {
+  const harness = makeMiningHarness([
+    { name: 'iron_ore', position: pos(3, 48, 0) },
+    { name: 'coal_ore', position: pos(5, 64, 0) },
+  ]);
+  const params = { ores: ['iron_ore', 'coal_ore'], count: 2 };
+  const context = ctx();
+  const result = await runMineUntil(harness.bot, params, context);
+  assert.equal(result.ok, false);
+  assert.equal(result.diagnostic.suggestion, 'shaft_mining');
+  assert.equal(result.diagnostic.candidatesFound, 1);
+  assert.equal(result.diagnostic.deepestOreY, 48);
+  assert.match(result.reason, /iron_ore/);
+  assert.deepEqual(result.minedCounts, { coal: 1 });
+
+  const retry = await runMineUntil(harness.bot, { ...params, allowBuriedTargets: true }, context);
+  assert.equal(retry.ok, true);
+  assert.deepEqual(retry.minedCounts, { coal: 1, raw_iron: 1 });
+});
+
 test('mine_until reports no visible ore targets before claiming success', async () => {
   const harness = makeMiningHarness([]);
 
@@ -171,6 +191,7 @@ test('mine_until reports no visible ore targets before claiming success', async 
 test('mine_until duration mode can stop cleanly after visible target exhaustion', async () => {
   const harness = makeMiningHarness([
     { name: 'diamond_ore', position: pos(2, 64, 0) },
+    { name: 'diamond_ore', position: pos(3, 48, 0) },
   ]);
 
   const result = await runMineUntil(harness.bot, {

@@ -333,6 +333,57 @@ test('collect cobblestone prefers surface-exposed stone over buried nearest ston
   assert.equal(harness.inventory.cobblestone, 1);
 });
 
+test('collect raw iron skips covered ore and tries reachable faces, including cave walls', async () => {
+  const covered = pos(2, 64, 0);
+  const surface = pos(4, 63, 0);
+  const wall = pos(8, 66, 0);
+  const harness = makeDropSourceHarness({
+    requested: 'raw_iron', sourceBlock: 'iron_ore', dropItem: 'raw_iron',
+    positions: [covered, surface, wall],
+    terrain: [
+      terrainBlock('stone', 2, 65, 0),
+      terrainBlock('air', 4, 64, 0),
+      terrainBlock('air', 4, 65, 0),
+      terrainBlock('stone', 8, 67, 0),
+      terrainBlock('cave_air', 7, 66, 0),
+    ],
+  });
+  const probes = [];
+  harness.bot.pathfinder = {
+    getPathTo(_movements, goal) {
+      probes.push(posKey(goal));
+      return { status: goal.x === wall.x ? 'success' : 'noPath' };
+    },
+  };
+  const collect = (callState = {}) => runCollect(harness.bot, { block: 'raw_iron', count: 1 },
+    collectCtx(new AbortController().signal, callState));
+  assert.equal((await collect()).ok, true);
+  assert.deepEqual(probes, [posKey(surface), posKey(wall)]);
+  assert.deepEqual(harness.collectedTargets, [posKey(wall)]);
+
+  const blocked = await collect({ currentTarget: covered });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.diagnostic, undefined);
+  assert.deepEqual(harness.collectedTargets, [posKey(wall)]);
+});
+
+test('collect prefers a confirmed ore path but can try an unfinished probe', async () => {
+  const partial = pos(3, 64, 0);
+  const confirmed = pos(6, 64, 0);
+  const harness = makeDropSourceHarness({
+    requested: 'raw_iron', sourceBlock: 'iron_ore', dropItem: 'raw_iron',
+    positions: [partial, confirmed],
+    terrain: [terrainBlock('air', 3, 65, 0), terrainBlock('air', 6, 65, 0)],
+  });
+  harness.bot.pathfinder = {
+    getPathTo: (_movements, goal) => ({ status: goal.x === partial.x ? 'partial' : 'success' }),
+  };
+  const result = await runCollect(harness.bot, { block: 'raw_iron', count: 2 },
+    collectCtx(new AbortController().signal, {}));
+  assert.equal(result.ok, true);
+  assert.deepEqual(harness.collectedTargets, [posKey(confirmed), posKey(partial)]);
+});
+
 test('collect cobblestone reports shaft-mining diagnostic when only buried stone exists', async () => {
   const buriedA = pos(3, 60, 0);
   const buriedB = pos(5, 59, 0);
@@ -1026,7 +1077,7 @@ test('collect active log cluster scans with Mineflayer-compatible Vec3 positions
 });
 
 test('collect can track progress by explicit drop item instead of block item', async () => {
-  const target = pos(5, 32, 0);
+  const target = pos(5, 54, 0);
   const callState = {};
   const harness = makeCollectHarness([target], ({ target: minedTarget, blocks, inventory }) => {
     blocks.delete(posKey(minedTarget.position));
@@ -1035,7 +1086,7 @@ test('collect can track progress by explicit drop item instead of block item', a
 
   const result = await runCollect(
     harness.bot,
-    { block: 'coal_ore', count: 1, maxDistance: 16, progressItems: ['coal', 'coal_ore'] },
+    { block: 'coal_ore', count: 1, maxDistance: 16, progressItems: ['coal', 'coal_ore'], allowBuriedTargets: true },
     collectCtx(new AbortController().signal, callState),
   );
 

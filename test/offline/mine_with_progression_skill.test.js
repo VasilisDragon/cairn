@@ -201,6 +201,8 @@ test('mine_with_progression mines prerequisites, smelts, crafts, equips, then re
     'excavate_shaft',
   ]);
   assert.equal(result.preparation.completed, 14);
+  assert.deepEqual(harness.records.filter(entry => entry.skill === 'mine_until')
+    .map(entry => entry.params.allowBuriedTargets === true), [false, false, true]);
   assert.equal(harness.records.find((entry) => entry.skill === 'smelt').params.furnace, furnace);
 });
 
@@ -502,7 +504,20 @@ test('mine_with_progression uses mine_and_return for the final leg when returnCh
   ]);
   const finalMine = harness.records.find((entry) => entry.skill === 'mine_and_return');
   assert.equal(finalMine.params.returnChest.x, 3);
+  assert.equal(finalMine.params.allowBuriedTargets, true);
   assert.equal(result.preparation.total, 1);
+});
+
+test('mine_with_progression honors deliberate buried ore prep and mining without adding a shaft', async () => {
+  const harness = makeHarness({ stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, coal: 1 });
+  const result = await runMineWithProgression(harness.bot, {
+    ores: ['iron_ore'], count: 5, optionalCrafts: ['iron_pickaxe'], allowBuriedTargets: true,
+  }, ctx({ skillRunners: harness.skillRunners }));
+
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(harness.records.some(entry => entry.skill === 'excavate_shaft'), false);
+  assert.deepEqual(harness.records.filter(entry => entry.skill === 'mine_until')
+    .map(entry => entry.params.allowBuriedTargets), [true, true]);
 });
 
 test('mine_with_progression includes optional iron sword only when surplus resources are ready', async () => {

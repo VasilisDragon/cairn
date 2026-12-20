@@ -174,6 +174,17 @@ test('smelt reports missing input before opening a furnace', async () => {
   assert.equal(opened, false);
 });
 
+test('smelt keeps the last input log out of automatic and explicit fuel choices', async () => {
+  for (const fuel of [undefined, 'oak_log']) {
+    const bot = makeBot({ inventory: { items: () => inventoryItems({ oak_log: 1 }) } });
+    const result = await runSmelt(bot, {
+      input: 'oak_log', output: 'charcoal', count: 1, fuel, furnace: pos(1, 64, 1),
+    }, ctx());
+    assert.equal(result.ok, false);
+    assert.match(result.reason, /missing smelt fuel/);
+  }
+});
+
 test('smelt rechecks policy inside the final furnace-open boundary', async () => {
   const furnacePos = pos(5, 64, 0);
   const safe = createEmptyWorldModel({ now: '2026-08-29T00:00:00.000Z' });

@@ -185,7 +185,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     static final double WORKSTATION_PLACE_LOOK_TOLERANCE_DEG = 0.75D;
     static final double GATHER_ARRIVE_EPSILON = 0.65D;
     static final long GATHER_PICKUP_SETTLE_MS = 300L;
-    static final long GATHER_COLLECT_TIMEOUT_MS = 8_000L;
+    static final long GATHER_COLLECT_TIMEOUT_MS = GatherTreeOwnedDropSideRouteCommitmentState.COLLECTION_DEADLINE_MS;
     private static final long GATHER_ADJACENT_MOVE_STALL_MS = 2_500L;
     private static final long GATHER_ADJACENT_MOVE_LONG_ROUTE_STALL_MS = 8_000L;
     private static final int GATHER_ADJACENT_MOVE_LONG_ROUTE_MIN_LENGTH = 12;
@@ -282,10 +282,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     private static final double GATHER_TREE_ROW_COLLECT_DISTANCE = 3.5D;
     private static final double GATHER_TREE_ROW_COLLECT_ARRIVE_DISTANCE = 0.35D;
     private static final double GATHER_TREE_COLLECT_CELL_PICKUP_DISTANCE = 1.8D;
-    private static final int GATHER_TREE_SIDE_COLLECT_UNROUTED_DISTANCE_SQUARED = 64;
     private static final long GATHER_TREE_COLLECT_NO_PROGRESS_MS = 2_500L;
     private static final double GATHER_TREE_COLLECT_PROGRESS_EPSILON = 0.08D;
-    // FPS: gatherTreeSideCollectIntent (a 3x3 grid + per-cell A* on the RENDER thread) was ungated and
+    // FPS: gatherTreeSideCollectPlan (a 3x3 grid + per-cell A* on the RENDER thread) was ungated and
     // ran every tick while a drop was pending -- a top <1-FPS culprit (GPU idle at 5%, main thread
     // starved). Recompute the side-collect cell at most this often for a given drop; reuse between
     // (the bot is just walking to the same cell). Mirrors the proven 750ms nearby-stone-scan gate.
@@ -2160,7 +2159,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             recordEdgeVeto(player, nowMs);
             String vetoCommandId = decision.intent().commandId() == null ? "" : decision.intent().commandId();
             int edgeVetoCount = edgeVetoStreak.record(vetoCommandId);
-            if (edgeVetoCount % EDGE_VETO_REROUTE_STREAK == 0) {
+            // Keep the veto. The committed route has its own progress clock and a
+            // single fallback. Resetting the follower here would rewind its cursor.
+            boolean committedSide = followingTreeSideRoute(client, decision.intent());
+            if (!committedSide && edgeVetoCount % EDGE_VETO_REROUTE_STREAK == 0) {
                 clearNavigationState();
                 LOGGER.warn(
                     "navigation.edge_guard_feedback instanceId={} commandId={} streak={} vetoedCells={}",
@@ -2174,9 +2176,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             // approaches; 7 clusters found, 0 logs gathered). Only after ~3 s of continuous veto,
             // when rerouting demonstrably did not help, abandon the gather target so selection
             // replaces it.
-            if (edgeVetoCount % EDGE_VETO_ABANDON_STREAK == 0) {
+            if (!committedSide && edgeVetoCount % EDGE_VETO_ABANDON_STREAK == 0) {
                 if (activeGatherTree != null && vetoCommandId.startsWith(activeGatherTree.commandId)) {
                     if (activeGatherTree.currentTarget != null) {
+                        if (activeGatherTree.dropTracker.entityId() != null) {
+                            rejectGatherTreeOwnedDrop(activeGatherTree, activeGatherTree.currentTarget, "edge_guard", nowMs);
+                        }
                         activeGatherTree.abandonedTargets.add(activeGatherTree.currentTarget);
                         // Also blacklist the target's XZ column: without this the immediate reselect
                         // rebuilds the SAME drop/trunk and re-arms the veto streak -- the collect-side
@@ -21795,8 +21800,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         if (sample != null && (sample.awaitingInventory() || GatherTreeOwnedDropTraversal.holdStationary(ownedDrop.phase()))) {
             return new ControlDecision(stopFrom(effective, "gather_tree_wait_owned_drop"), InputState.stop());
         }
+        if (!run.pickupRoute.choosing() && (ownedDrop == null || ownedDrop.phase() != GatherTreeDropTracker.Phase.SETTLED)) {
+            return abandonTreePickup(run, effective, "lost_drop", nowMs);
+        }
 
-        if (run.collectStartedAtMs > 0L && nowMs - run.collectStartedAtMs > GATHER_COLLECT_TIMEOUT_MS) {
+        if (run.collectStartedAtMs > 0L && nowMs - run.collectStartedAtMs >= GATHER_COLLECT_TIMEOUT_MS) {
             run.collectTimeouts++;
             run.abandonedTargets.add(target);
             if (run.dropTracker.entityId() != null) {
@@ -21856,10 +21864,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     roundForLog(droppedLogPosition.z)
                 );
             }
-            boolean preferSideCollect = shouldPreferGatherTreeSideCollectBeforeDirect(player, run, droppedLogPosition);
-            boolean settledOwnedDrop = ownedDrop != null
-                && ownedDrop.phase() == GatherTreeDropTracker.Phase.SETTLED;
-            if (!preferSideCollect || settledOwnedDrop) {
+            if (ownedDrop != null && ownedDrop.phase() == GatherTreeDropTracker.Phase.SETTLED) {
+                return resolveSettledTreePickup(client, player, effective, run, sample, inventory, nowMs);
+            }
+            if (!shouldPreferGatherTreeSideCollectBeforeDirect(player, run, droppedLogPosition)) {
                 ControlDecision directCollect = maybeResolveGatherTreeDroppedLogDirectCollect(
                     client,
                     player,
@@ -21869,26 +21877,6 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 );
                 if (directCollect != null) {
                     return directCollect;
-                }
-            }
-            if (settledOwnedDrop) {
-                boolean selectedRoute = GatherTreeOwnedDropTraversal.hasSelectedRoute(
-                    run.ownedDropRoute, run.ownedDropRecoveryRejected);
-                boolean shouldUseTraversal = selectedRoute;
-                if (!shouldUseTraversal) {
-                    boolean verticalDrop = Math.abs(droppedLogPosition.y - player.getY())
-                        > CollectTarget3DPlanner.PICKUP_VERTICAL_RANGE;
-                    boolean sideStanceAvailable = verticalDrop
-                        || gatherTreeSideCollectIntent(client, player, effective, run, droppedLogPosition) != null;
-                    shouldUseTraversal = GatherTreeOwnedDropTraversal.shouldUse(
-                        player.getY(), droppedLogPosition.y, sideStanceAvailable);
-                }
-                if (shouldUseTraversal) {
-                    ControlDecision ownedTraversal = resolveGatherTreeOwnedDropTraversal(
-                        client, player, effective, run, target, ownedDrop, nowMs);
-                    if (ownedTraversal != null) {
-                        return ownedTraversal;
-                    }
                 }
             }
             // D1 (Phase D): route the dropped-log collect through the flag-gated 3-D drive, after the close-range
@@ -21914,7 +21902,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 && nowMs - run.sideCollectCacheAtMs < GATHER_TREE_SIDE_COLLECT_SCAN_INTERVAL_MS) {
                 sideCollectIntent = run.sideCollectCacheIntent;
             } else {
-                sideCollectIntent = gatherTreeSideCollectIntent(client, player, effective, run, droppedLogPosition);
+                var plan = gatherTreeSideCollectPlan(client, player, run, droppedLogPosition, false);
+                sideCollectIntent = plan == null ? null
+                    : gatherTreeSideCollectIntent(effective, run, plan.cells(), false);
                 run.sideCollectCacheKey = sideCollectScanKey;
                 run.sideCollectCacheAtMs = nowMs;
                 run.sideCollectCacheIntent = sideCollectIntent;
@@ -24198,14 +24188,14 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         );
     }
 
-    private BrainLink.Intent gatherTreeSideCollectIntent(
+    private GatherTreePickupRoute.Plan gatherTreeSideCollectPlan(
         MinecraftClient client,
         ClientPlayerEntity player,
-        BrainLink.Intent effective,
         GatherTreeRun run,
-        Vec3d droppedLogPosition
+        Vec3d droppedLogPosition,
+        boolean requireDetour
     ) {
-        if (client == null || client.world == null || player == null || effective == null || run == null || droppedLogPosition == null) {
+        if (client == null || client.world == null || player == null || run == null || droppedLogPosition == null) {
             return null;
         }
         GridCell start = new GridCell((int) Math.floor(player.getX()), (int) Math.floor(player.getZ()));
@@ -24223,7 +24213,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         GridPerception routePerception = maybeAnchorCurrentStart(client.world, perception, start, referenceFeetY, true);
         Set<GridCell> excluded = gatherTreeBreakCellExclusions(run);
         GridCell bestCell = null;
-        List<GridCell> bestRoute = List.of();
+        GatherTreePickupRoute.Plan bestPlan = null;
         double bestPickupDistance = Double.MAX_VALUE;
         int bestRouteLength = Integer.MAX_VALUE;
         int excludedRejected = 0;
@@ -24259,28 +24249,25 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     continue;
                 }
                 double pickupDistance = Math.hypot(PathFollower.center(x) - droppedLogPosition.x, PathFollower.center(z) - droppedLogPosition.z);
-                if (pickupDistance > GATHER_TREE_COLLECT_CELL_PICKUP_DISTANCE) {
+                if (pickupDistance > GATHER_TREE_COLLECT_CELL_PICKUP_DISTANCE
+                    || (requireDetour && !CollectTarget3DPlanner.withinPickupRange(new VoxelCell(x, surface.getAsInt(), z),
+                        droppedLogPosition.x, droppedLogPosition.y, droppedLogPosition.z))) {
                     pickupRejected++;
                     continue;
                 }
-                List<GridCell> route = GridAStar.route(routePerception, start, cell);
-                if (route.isEmpty()) {
-                    int dx = start.x() - cell.x();
-                    int dz = start.z() - cell.z();
-                    if (dx * dx + dz * dz > GATHER_TREE_SIDE_COLLECT_UNROUTED_DISTANCE_SQUARED) {
-                        routeRejected++;
-                        continue;
-                    }
-                    route = List.of(cell);
+                var plan = GatherTreePickupRoute.Plan.find(routePerception, start, cell, surface.getAsInt());
+                if (plan == null || (requireDetour && plan.cells().size() < 2)) {
+                    routeRejected++;
+                    continue;
                 }
                 candidates++;
                 if (bestCell == null
                     || pickupDistance < bestPickupDistance
-                    || pickupDistance == bestPickupDistance && route.size() < bestRouteLength) {
+                    || pickupDistance == bestPickupDistance && plan.cells().size() < bestRouteLength) {
                     bestCell = cell;
-                    bestRoute = route;
+                    bestPlan = plan;
                     bestPickupDistance = pickupDistance;
-                    bestRouteLength = route.size();
+                    bestRouteLength = plan.cells().size();
                 }
             }
         }
@@ -24310,6 +24297,13 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             bestRouteLength,
             roundForLog(bestPickupDistance)
         );
+        return bestPlan;
+    }
+
+    private BrainLink.Intent gatherTreeSideCollectIntent(
+        BrainLink.Intent effective, GatherTreeRun run, List<GridCell> bestRoute, boolean committed
+    ) {
+        GridCell bestCell = bestRoute.getLast();
         return new BrainLink.Intent(
             "navigate_to_point",
             false,
@@ -24327,8 +24321,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             GATHER_ARRIVE_EPSILON,
             List.of(),
             effective.expiresAtMs(),
-            "gather_tree_collect_side",
-            run.commandId + ":tree:collect:side:" + bestCell.x() + ":" + bestCell.z()
+            committed ? GatherTreePickupRoute.REASON : "gather_tree_collect_side",
+            committed ? run.pickupRoute.commandId() : run.commandId + ":tree:collect:side:" + bestCell.x() + ":" + bestCell.z()
         );
     }
 
@@ -28837,6 +28831,9 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         var sample = updateGatherTreeOwnedDrop(client, player, run, inventory, nowMs);
         if (run.dropTracker.entityId() != null) {
             if (!sample.pickup().complete()) return;
+            if (run.pickupRoute.side.active()) {
+                observeTreeSidePickup(client, player, run, inventory, true, nowMs);
+            }
             delta = sample.pickup().attributedInventoryGain();
             GatherTreeDropTracker.Position initial = run.dropTracker.initialPosition();
             GatherTreeDropTracker.Position settled = run.dropTracker.settledPosition();
@@ -29249,6 +29246,10 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return;
         }
         run.dropTracker.reset();
+        run.pickupRoute.reset();
+        run.sideCollectCacheKey = "";
+        run.sideCollectCacheIntent = null;
+        run.sideCollectCacheAtMs = 0L;
         run.ownedDropSample = null;
         run.ownedDropItem = "";
         run.ownedDropRoute = List.of();
@@ -31327,6 +31328,155 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         return run.ownedDropSample;
     }
 
+    private GatherTreeOwnedDropSideRouteCommitmentState.Scope treePickupScope(GatherTreeRun run) {
+        return new GatherTreeOwnedDropSideRouteCommitmentState.Scope(
+            run.commandId, run.ownedDropSample.pickup().scope().ownedDropEpisode(), run.dropTracker.entityId(),
+            Integer.toString(System.identityHashCode(run.world)), run.world.getRegistryKey().getValue().toString());
+    }
+
+    private ControlDecision resolveSettledTreePickup(
+        MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent effective, GatherTreeRun run,
+        GatherTreeDropTracker.Sample sample, InventoryCounter.InventoryLogSnapshot inventory, long nowMs
+    ) {
+        var route = run.pickupRoute;
+        var tracked = sample.tracking().observation();
+        if (run.world != client.world || tracked == null || !sample.pickup().active() || run.ownedDropRecoveryRejected) {
+            return abandonTreePickup(run, effective, "lost_drop", nowMs);
+        }
+        Vec3d drop = toVec3d(tracked.position());
+        String reason = "no_side_route";
+        if (route.choosing()) {
+            ControlDecision direct = maybeResolveGatherTreeDroppedLogDirectCollect(client, player, effective, run, drop);
+            if (direct != null && !run.collectProgress.stalled(tracked.entityId().toString(),
+                Math.hypot(drop.x - player.getX(), drop.z - player.getZ()), nowMs)) {
+                return direct;
+            }
+            if (Math.abs(drop.y - player.getY()) <= CollectTarget3DPlanner.PICKUP_VERTICAL_RANGE) {
+                var plan = gatherTreeSideCollectPlan(client, player, run, drop, true);
+                if (route.install(treePickupScope(run), plan, tracked.position(),
+                    sample.pickup().episodeInventoryBaseline(), run.collectStartedAtMs, nowMs)) {
+                    clearNavigationState();
+                    LOGGER.info("gather_tree.collect_side_committed commandId={} entityId={} cells={}",
+                        run.commandId, tracked.entityId(), plan.cells().size());
+                }
+            } else {
+                reason = "vertical_drop";
+            }
+        }
+
+        // Once installed, the detour owns movement even when the log comes within direct reach.
+        if (route.side.active()) {
+            var frozen = route.side.commitment();
+            if (!route.matches(treePickupScope(run), tracked.position())) {
+                reason = "drop_changed";
+            } else if (route.side.phase() == GatherTreeOwnedDropSideRouteCommitmentState.Phase.ENDPOINT_READY) {
+                if (!route.side.endpointConfirmationExpired(nowMs)) {
+                    return confirmTreeSidePickup(client, player, effective, run, drop, nowMs);
+                }
+                reason = "pickup_not_confirmed";
+            } else {
+                var cells = frozen.route();
+                var grid = new WorldGridPerception(client.world, frozen.stanceY(), cells.getFirst(),
+                    frozen.pickupCandidate(), NAVIGATION_PERCEPTION_MARGIN + 1);
+                if (!GatherTreePickupRoute.validPath(grid, cells.getFirst(), frozen.pickupCandidate(), frozen.stanceY(), cells)) {
+                    reason = "side_route_blocked";
+                } else {
+                    var intent = gatherTreeSideCollectIntent(effective, run, cells, true);
+                    var movement = resolveNavigationControl(client, player, intent);
+                    if (movement == null || "target_rejected_no_path".equals(movement.intent().reason())) {
+                        reason = "side_route_rejected";
+                    } else {
+                        var step = observeTreeSidePickup(client, player, run, inventory, false, nowMs);
+                        if (step.phase() == GatherTreeOwnedDropSideRouteCommitmentState.Phase.REJECTED) {
+                            return abandonTreePickup(run, effective, step.reason(), nowMs);
+                        }
+                        if (step.endpointReached()) {
+                            return new ControlDecision(stopFrom(effective, "gather_tree_side_settle"), InputState.stop());
+                        }
+                        if (!step.retirementRequired()) return movement;
+                        reason = step.reason();
+                    }
+                }
+            }
+        }
+
+        if (route.handOff(reason, nowMs)) {
+            clearNavigationState();
+            LOGGER.info("gather_tree.collect_side_handoff_3d commandId={} entityId={} reason={}",
+                run.commandId, tracked.entityId(), reason);
+        }
+        ControlDecision voxel = resolveGatherTreeOwnedDropTraversal(
+            client, player, effective, run, run.currentTarget, sample.tracking(), nowMs);
+        return voxel != null ? voxel : abandonTreePickup(run, effective, "no_3d_route", nowMs);
+    }
+
+    private ControlDecision abandonTreePickup(GatherTreeRun run, BrainLink.Intent effective, String reason, long nowMs) {
+        rejectGatherTreeOwnedDrop(run, run.currentTarget, reason, nowMs);
+        run.abandonedTargets.add(run.currentTarget);
+        recordGatherTreeAbandonedDropColumns(run, run.currentTarget, toVec3d(run.dropTracker.settledPosition()));
+        resetGatherTreeCurrentTarget(run);
+        return new ControlDecision(stopFrom(effective, "gather_tree_owned_pickup_rejected_continue"), InputState.stop());
+    }
+
+    private GatherTreeOwnedDropSideRouteCommitmentState.Step observeTreeSidePickup(
+        MinecraftClient client, ClientPlayerEntity player, GatherTreeRun run,
+        InventoryCounter.InventoryLogSnapshot inventory, boolean confirmed, long nowMs
+    ) {
+        var side = run.pickupRoute.side;
+        var frozen = side.commitment();
+        var feet = gatherTreePlayerFeet(player);
+        boolean atCenter = Math.hypot(player.getX() - PathFollower.center(frozen.pickupCandidate().x()),
+            player.getZ() - PathFollower.center(frozen.pickupCandidate().z())) <= GatherTreePickupRoute.ENDPOINT_EPSILON;
+        return side.observe(new GatherTreeOwnedDropSideRouteCommitmentState.Observation(
+            treePickupScope(run), frozen.routeRevision(), frozen.routeSignature(), activeNavigationWaypointIndex,
+            new GridCell(feet.x(), feet.z()), feet.y(), player.getX(), player.getZ(),
+            player.isOnGround(), !player.isTouchingWater(), atCenter && isSafeMiningWorkspaceTraversalCell(client, feet),
+            inventory.logsByItem().getOrDefault(run.ownedDropItem, 0), confirmed, nowMs));
+    }
+
+    private ControlDecision confirmTreeSidePickup(
+        MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent effective,
+        GatherTreeRun run, Vec3d drop, long nowMs
+    ) {
+        var route = run.pickupRoute;
+        double distance = Math.hypot(drop.x - player.getX(), drop.z - player.getZ());
+        boolean safe = treeSideFinalSegmentSafe(client, player, route, drop, distance);
+        var evidence = new GatherTreeOwnedDropSideRouteCommitmentState.FinalDirectEvidence(
+            treePickupScope(run), true, true, distance, Math.abs(drop.y - player.getY()) <= GATHER_TREE_DIRECT_COLLECT_MAX_Y_DELTA,
+            safe, safe, safe, safe, safe);
+        if (route.takeFinalNudge(evidence, nowMs)) {
+            var nudge = maybeResolveDroppedLogDirectCollect(effective, player, drop, "gather_tree_collect_side_direct_final",
+                run.dropTracker.entityId(), GatherTreeOwnedDropSideRouteCommitmentState.MAX_FINAL_DIRECT_HORIZONTAL_DISTANCE,
+                GATHER_TREE_DIRECT_COLLECT_MAX_Y_DELTA, GATHER_TREE_DIRECT_COLLECT_ARRIVE_DISTANCE);
+            if (nudge != null) return nudge;
+        }
+        return new ControlDecision(stopFrom(effective, "gather_tree_wait_side_pickup"), InputState.stop());
+    }
+
+    private boolean treeSideFinalSegmentSafe(
+        MinecraftClient client, ClientPlayerEntity player, GatherTreePickupRoute route, Vec3d drop, double distance
+    ) {
+        var feet = gatherTreePlayerFeet(player);
+        var frozen = route.side.commitment();
+        GridCell from = new GridCell(feet.x(), feet.z());
+        GridCell to = new GridCell((int) Math.floor(drop.x), (int) Math.floor(drop.z));
+        if (!player.isOnGround() || player.isTouchingWater() || !Double.isFinite(distance)
+            || distance > GatherTreeOwnedDropSideRouteCommitmentState.MAX_FINAL_DIRECT_HORIZONTAL_DISTANCE
+            || feet.y() != frozen.stanceY() || !from.equals(frozen.pickupCandidate())
+            || !isSafeMiningWorkspaceTraversalCell(client, feet)) return false;
+        if (!from.equals(to)) {
+            if (Math.abs(from.x() - to.x()) + Math.abs(from.z() - to.z()) != 1) return false;
+            var grid = new WorldGridPerception(client.world, feet.y(), from, to, NAVIGATION_PERCEPTION_MARGIN);
+            var surface = grid.surfaceY(to.x(), to.z());
+            if (surface.isEmpty() || Math.abs(surface.getAsInt() - feet.y()) > 1
+                || !isSafeMiningWorkspaceTraversalCell(client, new VoxelCell(to.x(), surface.getAsInt(), to.z()))
+                || grid.traversalIssue(from, to) != TraversalIssue.NONE
+                || grid.traversalIssue(to, from) != TraversalIssue.NONE) return false;
+        }
+        double yaw = Math.toDegrees(Math.atan2(player.getX() - drop.x, drop.z - player.getZ()));
+        return distance <= 0.001D || !edgeGuardBlocksForward(client, player, yaw, distance);
+    }
+
     private ControlDecision resolveGatherTreeOwnedDropTraversal(
         MinecraftClient client,
         ClientPlayerEntity player,
@@ -31342,16 +31492,21 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             return null;
         }
         GatherTreeDropTracker.Position observedPosition = ownedDrop.observation().position();
-        boolean nearRoute = !run.ownedDropRoute.isEmpty() && nav3dBotNearRoute(player, run.ownedDropRoute);
+        // A small shift can put the log just outside pickup range even if it
+        // hasn't moved far enough to trigger the usual displacement threshold.
+        List<VoxelCell> usableRoute = GatherTreePickupRoute.canCollectFrom(run.ownedDropPickupCell, observedPosition)
+            ? run.ownedDropRoute : List.of();
+        boolean nearRoute = !usableRoute.isEmpty() && nav3dBotNearRoute(player, usableRoute);
         boolean displaced = run.ownedDropRoutePosition != null
             && run.ownedDropRoutePosition.squaredDistanceTo(observedPosition)
                 > GatherTreeOwnedDropTraversal.REPLAN_ITEM_MOVEMENT * GatherTreeOwnedDropTraversal.REPLAN_ITEM_MOVEMENT;
-        boolean invalidCachedRoute = run.ownedDropRoute.isEmpty()
+        boolean invalidCachedRoute = usableRoute.isEmpty()
             || run.ownedDropRouteEntityId == null
             || !run.ownedDropRouteEntityId.equals(run.dropTracker.entityId())
             || displaced
             || !nearRoute;
         if (invalidCachedRoute) {
+            run.dropTracker.moveSettledPosition(observedPosition);
             GatherTreeDropTracker.Position settledForEgress = run.dropTracker.settledPosition();
             VoxelCell rawStart = gatherWoodLocalEgressFeet(player, run.commandId);
             VoxelCell egressDropCell = new VoxelCell(
@@ -31398,15 +31553,12 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 run.dropTracker.entityId(),
                 run.ownedDropRoutePosition,
                 observedPosition,
-                run.ownedDropRoute,
+                usableRoute,
                 nearRoute,
                 run.dropTracker.routeAttempts()
             ) || !run.dropTracker.recordRouteAttempt()) {
                 rejectGatherTreeOwnedDrop(run, targetBlock, "route_attempt_limit", nowMs);
                 return null;
-            }
-            if (displaced) {
-                run.dropTracker.moveSettledPosition(observedPosition);
             }
             GatherTreeDropTracker.Position settled = run.dropTracker.settledPosition();
             VoxelCell start = gatherWoodLocalEgressFeet(player, run.commandId);
@@ -31422,11 +31574,8 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                 FOLLOWER_STALL_PERCEPTION_MARGIN,
                 FOLLOWER_STALL_PERCEPTION_MARGIN
             );
-            CollectTarget3DPlanner.TargetPlan plan = perception.isStandable(start.x(), start.y(), start.z())
-                ? CollectTarget3DPlanner.chooseTarget(perception, start, settled.x(), settled.y(), settled.z())
-                : new CollectTarget3DPlanner.TargetPlan(null, List.of(), "start_unstandable");
-            if (plan.cell() == null || plan.route().isEmpty()
-                || !CollectTarget3DPlanner.withinPickupRange(plan.cell(), settled.x(), settled.y(), settled.z())) {
+            CollectTarget3DPlanner.TargetPlan plan = run.pickupRoute.voxelPlan(perception, start, settled);
+            if (plan.route().isEmpty() || !GatherTreePickupRoute.canCollectFrom(plan.cell(), settled)) {
                 rejectGatherTreeOwnedDrop(run, targetBlock, plan.reason(), nowMs);
                 return null;
             }
@@ -32291,26 +32440,33 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
     @Override
     public ControlDecision resolveNavigationControl(MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent effective) {
         String commandId = effective.commandId() == null ? "" : effective.commandId();
+        boolean strictSide = StrictSuppliedRouteExecutionPolicy.applies(effective.action(), effective.reason());
         if (!commandId.equals(activeNavigationCommandId)) {
             activeNavigationCommandId = commandId;
-            activeNavigationWaypointIndex = 0;
-        activeNavigationProgress = PathFollower.Progress.initial();
-        activeNavigationWaypoints = List.of();
-        activeNavigationRouteComputed = false;
-        activeNavigationSuppliedRoute = false;
-        activeNavigationJumpWaypointIndexes = Set.of();
-    }
+            activeNavigationWaypointIndex = strictSide && activeGatherTree != null
+                ? activeGatherTree.pickupRoute.side.cursorIndex() : 0;
+            activeNavigationProgress = PathFollower.Progress.initial();
+            activeNavigationWaypoints = List.of();
+            activeNavigationRouteComputed = false;
+            activeNavigationSuppliedRoute = false;
+            activeNavigationJumpWaypointIndexes = Set.of();
+        }
 
         // 3-D APPROACH stage 1 (MCBOT_FABRIC_NAV3D_APPROACH=1): first-try the proven 3-D drive for an
         // allowlist of approach reasons. The voxel model sees headroom, so the leaf-blocked step-up the
         // 2-D column model cannot represent (the jump-under-canopy trap) routes, digs, or cleanly
         // abandons instead of pinning the bot. Null -> the 2-D body below runs unchanged.
-        ControlDecision nav3dApproach = maybeResolveNav3dApproach(client, player, effective);
+        ControlDecision nav3dApproach = strictSide ? null : maybeResolveNav3dApproach(client, player, effective);
         if (nav3dApproach != null) {
             return nav3dApproach;
         }
 
-        List<GridCell> waypoints = resolveNavigationWaypoints(client, player, effective);
+        List<GridCell> waypoints = strictSide
+            ? committedSideWaypoints(client, player, effective)
+            : resolveNavigationWaypoints(client, player, effective);
+        if (strictSide && waypoints.isEmpty()) {
+            return new ControlDecision(stopFrom(effective, "target_rejected_no_path"), InputState.stop());
+        }
         long routeGeneration = gazeNavigationRouteGeneration(waypoints);
         if (waypoints.isEmpty() && effective.targetX() != null && effective.targetZ() != null) {
             ControlDecision directCollect = maybeResolveDirectCollectFallback(player, effective);
@@ -32347,17 +32503,22 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             );
             return new ControlDecision(stop, InputState.stop());
         }
-        double arriveEpsilon = effective.arriveEpsilon() == null ? 0.45D : effective.arriveEpsilon();
-        int followerInIndex = activeNavigationWaypointIndex;
+        double intermediate = strictSide ? GatherTreePickupRoute.INTERMEDIATE_EPSILON
+            : effective.arriveEpsilon() == null ? 0.45D : effective.arriveEpsilon();
+        double endpoint = strictSide ? GatherTreePickupRoute.ENDPOINT_EPSILON : intermediate;
+        int followerInIndex = strictSide
+            ? StrictSuppliedRouteExecutionPolicy.followerIndex(waypoints, activeNavigationWaypointIndex)
+            : activeNavigationWaypointIndex;
         PathFollower.Progress followerInProgress = activeNavigationProgress;
         PathFollower.Command command = PathFollower.follow(
             waypoints,
-            activeNavigationWaypointIndex,
-            activeNavigationProgress,
+            followerInIndex,
+            followerInProgress,
             player.getX(),
             player.getZ(),
             player.getYaw(),
-            arriveEpsilon,
+            intermediate,
+            endpoint,
             LOOK_MAX_DEG_PER_TICK
         );
         int skippedJumpWaypoint = skippedUnreachedJumpWaypoint(
@@ -32367,7 +32528,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             waypoints,
             player.getX(),
             player.getZ(),
-            arriveEpsilon
+            intermediate
         );
         if (skippedJumpWaypoint >= 0) {
             // R0: re-aim at the skipped jump waypoint -- but only until the streak limit. A jump the
@@ -32398,14 +32559,17 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
                     roundForLog(distanceToWaypointCenter(waypoints.get(skippedJumpWaypoint), player.getX(), player.getZ())),
                     activeNavigationJumpWaypointIndexes
                 );
+                followerInIndex = skippedJumpWaypoint;
+                followerInProgress = PathFollower.Progress.initial();
                 command = PathFollower.follow(
                     waypoints,
-                    skippedJumpWaypoint,
-                    PathFollower.Progress.initial(),
+                    followerInIndex,
+                    followerInProgress,
                     player.getX(),
                     player.getZ(),
                     player.getYaw(),
-                    arriveEpsilon,
+                    intermediate,
+                    endpoint,
                     LOOK_MAX_DEG_PER_TICK
                 );
             }
@@ -32431,7 +32595,11 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         }
         boolean unstickJump = shouldJumpForNavigationUnstick(effective, command, player, waypoints);
         boolean navigationJump = stepAssistJump || unstickJump;
-        maybeRecordFollowerStall(player, waypoints, followerInIndex, followerInProgress, command, navigationJump, arriveEpsilon);
+        double arriveEpsilon = command.waypointIndex() >= waypoints.size() - 1 ? endpoint : intermediate;
+        // The replay format stores one tolerance. A strict transition can use both.
+        if (!strictSide || followerInIndex == command.waypointIndex()) {
+            maybeRecordFollowerStall(player, waypoints, followerInIndex, followerInProgress, command, navigationJump, arriveEpsilon);
+        }
         InputState input = navigationInputWithJump(command.input(), navigationJump, unstickJump || stepAssistJump);
 
         BrainLink.Intent intent = new BrainLink.Intent(
@@ -32886,11 +33054,54 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         return false;
     }
 
+    private boolean followingTreeSideRoute(MinecraftClient client, BrainLink.Intent intent) {
+        GatherTreeRun run = activeGatherTree;
+        if (run == null || run.world != client.world || intent == null || run.ownedDropSample == null
+            || run.ownedDropSample.tracking().observation() == null || !run.ownedDropSample.pickup().active()
+            || run.pickupRoute.side.phase() != GatherTreeOwnedDropSideRouteCommitmentState.Phase.TRAVERSING) return false;
+        var route = run.pickupRoute;
+        return route.matches(treePickupScope(run), run.ownedDropSample.tracking().observation().position())
+            && route.commandId().equals(intent.commandId()) && route.commandId().equals(activeNavigationCommandId)
+            && activeNavigationSuppliedRoute && activeNavigationRouteComputed
+            && activeNavigationWaypoints.equals(route.side.commitment().route())
+            && activeNavigationWaypoints.equals(intent.waypoints())
+            && activeNavigationWaypointIndex == route.side.cursorIndex();
+    }
+
+    private double treeSideGuardLookahead(MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent intent) {
+        double full = MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD;
+        GatherTreeRun run = activeGatherTree;
+        if (run == null || run.world != client.world || intent == null || !run.pickupRoute.side.active()) return full;
+        if ("gather_tree_collect_side_direct_final".equals(intent.reason())
+            && run.commandId.equals(intent.commandId()) && run.ownedDropSample.tracking().observation() != null
+            && run.pickupRoute.side.phase() == GatherTreeOwnedDropSideRouteCommitmentState.Phase.ENDPOINT_READY) {
+            var position = run.ownedDropSample.tracking().observation().position();
+            Vec3d drop = toVec3d(position);
+            double distance = Math.hypot(drop.x - player.getX(), drop.z - player.getZ());
+            if (run.pickupRoute.matches(treePickupScope(run), position)
+                && treeSideFinalSegmentSafe(client, player, run.pickupRoute, drop, distance)) return distance;
+        }
+        int index = activeNavigationWaypointIndex;
+        if (!followingTreeSideRoute(client, intent) || locomotionNavigationWorld != client.world
+            || locomotionNavigationRouteReference != activeNavigationWaypoints
+            || locomotionNavigationVoxelRoute.size() != activeNavigationWaypoints.size()
+            || index <= 0 || index >= locomotionNavigationVoxelRoute.size()) return full;
+        VoxelCell from = locomotionNavigationVoxelRoute.get(index - 1);
+        VoxelCell to = locomotionNavigationVoxelRoute.get(index);
+        // Check only the current, level step when looking past a turn would probe an unrelated ledge.
+        if (!gatherTreePlayerFeet(player).equals(from) || from.y() != to.y()
+            || !MiningWorkspaceStore.reversible(from, to) || !isSafeMiningWorkspaceTraversalCell(client, from)
+            || !isSafeMiningWorkspaceTraversalCell(client, to)) return full;
+        return MiningWorkspaceTraversal.edgeGuardLookahead(player.getX(), player.getZ(), to);
+    }
+
     private double edgeGuardLookaheadForIntent(
         MinecraftClient client,
         ClientPlayerEntity player,
         BrainLink.Intent intent
     ) {
+        double sideLookahead = treeSideGuardLookahead(client, player, intent);
+        if (sideLookahead < MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD) return sideLookahead;
         double gatherTreeLookahead = gatherTreeBreakStanceEdgeGuardLookahead(client, player, intent);
         if (gatherTreeLookahead < MiningWorkspaceTraversal.EDGE_GUARD_MAX_LOOKAHEAD) {
             return gatherTreeLookahead;
@@ -33277,6 +33488,24 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
             effective.targetX(),
             effective.targetZ()
         );
+    }
+
+    private List<GridCell> committedSideWaypoints(MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent intent) {
+        GatherTreeRun run = activeGatherTree;
+        GridCell feet = new GridCell((int) Math.floor(player.getX()), (int) Math.floor(player.getZ()));
+        if (run == null || run.world != client.world
+            || !run.pickupRoute.acceptsNavigation(intent.commandId(), intent.waypoints(), feet, activeNavigationWaypointIndex)) {
+            return List.of();
+        }
+        if (activeNavigationRouteComputed) {
+            return activeNavigationSuppliedRoute && activeNavigationWaypoints.equals(intent.waypoints())
+                ? activeNavigationWaypoints : List.of();
+        }
+        activeNavigationWaypoints = run.pickupRoute.side.commitment().route();
+        activeNavigationRouteComputed = true;
+        activeNavigationSuppliedRoute = true;
+        activeNavigationJumpWaypointIndexes = jumpWaypointIndexesForSuppliedRoute(client, player, activeNavigationWaypoints, intent);
+        return activeNavigationWaypoints;
     }
 
     private List<GridCell> resolveNavigationWaypoints(MinecraftClient client, ClientPlayerEntity player, BrainLink.Intent effective) {
@@ -37660,6 +37889,7 @@ public final class McbotFabricClient implements ClientModInitializer, ShellServi
         final SideCollectStallTracker sideCollectStall =
             new SideCollectStallTracker(GATHER_TREE_SIDE_COLLECT_CHURN_STREAK, GATHER_TREE_COLLECT_PROGRESS_EPSILON);
         final GatherTreeDropTracker dropTracker = new GatherTreeDropTracker();
+        final GatherTreePickupRoute pickupRoute = new GatherTreePickupRoute();
         String ownedDropItem = "";
         GatherTreeDropTracker.Sample ownedDropSample;
         long ownedDropSampleAtMs;

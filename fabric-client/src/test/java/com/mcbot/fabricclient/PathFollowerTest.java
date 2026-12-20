@@ -57,6 +57,42 @@ class PathFollowerTest {
     }
 
     @Test
+    void advancesThroughLooseWaypointsButKeepsMovingUntilPreciseArrival() {
+        List<GridCell> path = List.of(new GridCell(0, 0), new GridCell(1, 0), new GridCell(2, 0));
+
+        PathFollower.Command start = PathFollower.follow(
+            path, 0, PathFollower.Progress.initial(), 0.9D, 0.5D, -90.0D, 0.45D, 0.10D, TURN);
+        assertEquals(1, start.waypointIndex());
+
+        // Passing the middle waypoint and approaching the last one can happen in the same tick.
+        PathFollower.Command approach = PathFollower.follow(
+            path, start.waypointIndex(), start.progress(), 2.15D, 0.5D, -90.0D, 0.45D, 0.10D, TURN);
+        assertEquals(2, approach.waypointIndex());
+        assertFalse(approach.finished());
+        assertTrue(approach.input().pressingForward());
+        assertTrue(PathFollower.follow(path, 1, 2.15D, 0.5D, -90.0D, 0.45D, TURN).finished());
+
+        PathFollower.Command arrived = PathFollower.follow(
+            path, approach.waypointIndex(), approach.progress(), 2.45D, 0.5D, -90.0D, 0.45D, 0.10D, TURN);
+        assertTrue(arrived.finished());
+        assertEquals(path.size(), arrived.waypointIndex());
+        assertEquals(InputState.stop(), arrived.input());
+    }
+
+    @Test
+    void aStalledTurnaroundCannotConsumeTheFinalWaypointAtTheIntermediateTolerance() {
+        List<GridCell> path = List.of(new GridCell(0, 0), new GridCell(1, 0), new GridCell(0, 0));
+        PathFollower.Progress stalled = new PathFollower.Progress(1, 0.7D, 0.8D, 0.5D, 8);
+
+        PathFollower.Command approach = PathFollower.follow(
+            path, 1, stalled, 0.8D, 0.5D, 90.0D, 0.45D, 0.10D, TURN);
+
+        assertEquals(2, approach.waypointIndex());
+        assertFalse(approach.finished());
+        assertTrue(approach.input().pressingForward());
+    }
+
+    @Test
     void advancesWhenParkedOnWaypointBoundaryWithFloatingError() {
         List<GridCell> path = List.of(new GridCell(27, 185), new GridCell(27, 184), new GridCell(28, 184));
 

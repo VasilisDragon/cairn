@@ -64,6 +64,8 @@ public final class RouteCommitmentDemo {
 
     private static void endpointWait() {
         var state = start();
+        var approach = state.observe(sample(800, ROUTE.size() - 1, ROUTE.getLast(), 19, false));
+        check(approach.endpointStablePolls() == 0, "Counted arrival before the follower finished");
         var first = state.observe(sample(900, ROUTE.size(), ROUTE.getLast(), 19, false));
         check(!first.endpointReached(), "One poll confirmed the endpoint");
         var next = state.observe(sample(1_000, ROUTE.size(), ROUTE.getLast(), 19, false));

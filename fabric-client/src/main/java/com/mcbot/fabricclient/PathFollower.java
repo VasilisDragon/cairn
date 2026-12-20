@@ -70,23 +70,42 @@ public final class PathFollower {
         double arriveEpsilon,
         double maxTurnDegPerTick
     ) {
+        return follow(waypoints, waypointIndex, progress, curX, curZ, curYaw,
+            arriveEpsilon, arriveEpsilon, maxTurnDegPerTick);
+    }
+
+    /** Allow a wider turning radius along the path than at the destination. */
+    public static Command follow(
+        List<GridCell> waypoints,
+        int waypointIndex,
+        Progress progress,
+        double curX,
+        double curZ,
+        double curYaw,
+        double intermediateArriveEpsilon,
+        double finalArriveEpsilon,
+        double maxTurnDegPerTick
+    ) {
         if (waypoints == null || waypoints.isEmpty()) {
             BrainLink.Intent stop = BrainLink.Intent.stop("no_path");
             return new Command(stop, new LookController.Look(curYaw, 0.0D), InputState.stop(), 0, true, Progress.initial());
         }
 
         int index = Math.max(0, waypointIndex);
-        double epsilon = Math.max(0.0D, arriveEpsilon);
-        while (index < waypoints.size() && shouldAdvanceWaypointImmediate(waypoints, index, curX, curZ, epsilon)) {
+        double intermediateEpsilon = Math.max(0.0D, intermediateArriveEpsilon);
+        double finalEpsilon = Math.max(0.0D, finalArriveEpsilon);
+        while (index < waypoints.size()
+            && shouldAdvanceWaypointImmediate(waypoints, index, curX, curZ, intermediateEpsilon, finalEpsilon)) {
             index++;
             progress = Progress.initial();
         }
         if (index < waypoints.size()) {
             Progress updated = updateProgress(progress, index, curX, curZ, distanceToCellCenter(curX, curZ, waypoints.get(index)));
-            if (shouldAdvanceStalledBoundary(waypoints, index, curX, curZ, epsilon, updated)) {
+            if (shouldAdvanceStalledBoundary(waypoints, index, curX, curZ, intermediateEpsilon, updated)) {
                 index++;
                 progress = Progress.initial();
-                while (index < waypoints.size() && shouldAdvanceWaypointImmediate(waypoints, index, curX, curZ, epsilon)) {
+                while (index < waypoints.size()
+                    && shouldAdvanceWaypointImmediate(waypoints, index, curX, curZ, intermediateEpsilon, finalEpsilon)) {
                     index++;
                 }
             } else {
@@ -101,6 +120,7 @@ public final class PathFollower {
         GridCell target = waypoints.get(index);
         double targetX = center(target.x());
         double targetZ = center(target.z());
+        double epsilon = isFinalWaypoint(waypoints, index) ? finalEpsilon : intermediateEpsilon;
         BrainLink.Intent intent = Navigator.toward(curX, curZ, curYaw, targetX, targetZ, epsilon);
         double desiredYaw = intent.targetYaw() != null ? intent.targetYaw() : curYaw;
         LookController.Look look = LookController.nextLook(curYaw, 0.0D, desiredYaw, 0.0D, maxTurnDegPerTick);
@@ -116,10 +136,20 @@ public final class PathFollower {
         return Math.hypot(center(cell.x()) - x, center(cell.z()) - z);
     }
 
-    private static boolean shouldAdvanceWaypointImmediate(List<GridCell> waypoints, int index, double x, double z, double epsilon) {
+    private static boolean shouldAdvanceWaypointImmediate(
+        List<GridCell> waypoints,
+        int index,
+        double x,
+        double z,
+        double intermediateEpsilon,
+        double finalEpsilon
+    ) {
         GridCell waypoint = waypoints.get(index);
         double distance = distanceToCellCenter(x, z, waypoint);
-        if (distance <= epsilon) {
+        if (isFinalWaypoint(waypoints, index)) {
+            return distance <= finalEpsilon;
+        }
+        if (distance <= intermediateEpsilon) {
             return true;
         }
         if (index <= 0) {
@@ -142,11 +172,7 @@ public final class PathFollower {
         double currentZ = z - previousZ;
         double projection = (currentX * segmentX + currentZ * segmentZ) / segmentLengthSquared;
         double crossTrack = Math.abs(currentX * segmentZ - currentZ * segmentX) / Math.sqrt(segmentLengthSquared);
-        if (!isFinalWaypoint(waypoints, index) && projection >= 1.0D && crossTrack <= epsilon) {
-            return true;
-        }
-
-        return false;
+        return projection >= 1.0D && crossTrack <= intermediateEpsilon;
     }
 
     private static boolean shouldAdvanceStalledBoundary(

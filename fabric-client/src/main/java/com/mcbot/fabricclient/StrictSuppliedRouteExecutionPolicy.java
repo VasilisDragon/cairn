@@ -12,7 +12,7 @@ import java.util.List;
  * the retirement/handoff contract.</p>
  */
 final class StrictSuppliedRouteExecutionPolicy {
-    static final int FORWARD_RESYNCHRONIZATION_WINDOW = 8;
+    static final int FORWARD_RESYNCHRONIZATION_WINDOW = GatherTreeOwnedDropSideRouteCommitmentState.MAX_FORWARD_RESYNC_CELLS;
     enum Rejection {
         NONE(""),
         MISSING_SUPPLIED_ROUTE("missing_supplied_route"),
@@ -36,6 +36,12 @@ final class StrictSuppliedRouteExecutionPolicy {
         return "navigate_to_point".equals(action) && "gather_tree_collect_owned_side".equals(reason);
     }
 
+    // The follower reports route.size() on arrival. Until the second stable
+    // observation, keep aiming at the last cell in case the player coasts past it.
+    static int followerIndex(List<GridCell> route, int activeWaypointIndex) {
+        return Math.max(0, Math.min(route.size() - 1, activeWaypointIndex));
+    }
+
     static Rejection assess(String action, String reason, GridCell canonicalStart, List<GridCell> route) {
         return assess(action, reason, canonicalStart, route, 0, Integer.MAX_VALUE);
     }
@@ -57,7 +63,7 @@ final class StrictSuppliedRouteExecutionPolicy {
         if (canonicalStart == null) {
             return Rejection.OFF_ROUTE;
         }
-        int active = Math.max(0, Math.min(route.size() - 1, activeWaypointIndex));
+        int active = followerIndex(route, activeWaypointIndex);
         int first = Math.max(0, active - 1);
         int last = Math.min(
             route.size() - 1,

@@ -23,22 +23,23 @@ no estimate of how often that works in a new world.
 ## Run the synthetic cases
 
 From the repository root with JDK 21, run both commands. The compiler
-reads shared Java types from the Fabric source tree. No game or Gradle
+reads the same route policies the Fabric client uses. No game or Gradle
 installation is required.
 
 ```sh
-javac --release 21 -d research/route-commitment/build -sourcepath fabric-client/src/main/java research/route-commitment/*.java
+javac --release 21 -d research/route-commitment/build -sourcepath fabric-client/src/main/java research/route-commitment/RouteCommitmentDemo.java
 java -cp research/route-commitment/build com.mcbot.fabricclient.RouteCommitmentDemo
 ```
 
-The [demo](RouteCommitmentDemo.java) feeds a five-cell detour into two
-archived classes. The [route check](StrictSuppliedRouteExecutionPolicy.java)
-rejects an off-route position. The [pickup controller](GatherTreeOwnedDropSideRouteCommitmentState.java)
+The [demo](RouteCommitmentDemo.java) uses a five-cell detour. The
+[route check](../../fabric-client/src/main/java/com/mcbot/fabricclient/StrictSuppliedRouteExecutionPolicy.java)
+rejects an off-route position. The
+[pickup controller](../../fabric-client/src/main/java/com/mcbot/fabricclient/GatherTreeOwnedDropSideRouteCommitmentState.java)
 tracks progress and allows a single handoff. The demo also checks the
 four-second stall threshold and the 300 ms wait after a stable arrival.
 
 Compare the last two lines. Both cases reach 20 logs at eight seconds.
-Only the one with a matching pickup signal succeeds. The archived code
+Only the one with a matching pickup signal succeeds. The controller
 checks that signal before it checks elapsed time, so the first poll after
 eight seconds can also succeed if the controller is still active.
 

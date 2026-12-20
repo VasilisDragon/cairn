@@ -812,12 +812,19 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
     ...opts,
     fixtureSources: loaded.sources,
   });
-  const responseLoad = Array.isArray(opts.responses)
-    ? {
-      responses: opts.responses.map((response, index) => normalizeAdvisorFirstCallResponse(response, `inline#${index + 1}`)),
-      sources: opts.responseSources || [{ source: 'inline', responseCount: opts.responses.length }],
-    }
-    : loadAdvisorFirstCallResponses(opts.responseDir);
+  let responseLoad;
+  try {
+    responseLoad = Array.isArray(opts.responses)
+      ? {
+        responses: opts.responses.map((response, index) => normalizeAdvisorFirstCallResponse(response, 'inline#' + (index + 1))),
+        sources: [{ source: 'inline', responseCount: opts.responses.length }],
+      }
+      : loadAdvisorFirstCallResponses(opts.responseDir);
+  } catch {
+    responseLoad = { responses: [], sources: [], error: 'response_file_invalid' };
+  }
+  const fixtureSource = (source) => !opts.fixtureDir || opts.fixtureDir === DEFAULT_ADVISOR_DRY_RUN_FIXTURE_DIR
+    ? source : 'fixture';
   const requireCompleteResponses = opts.requireCompleteResponses === true;
   const requireResponseMetrics = opts.requireResponseMetrics === true;
   const expectedIds = requestPack.requests.map((entry) => entry.id);
@@ -828,7 +835,7 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
 
   for (const response of responseLoad.responses) {
     if (!expectedIdSet.has(response.id)) {
-      unknownIds.push(response.id);
+      unknownIds.push('unrecognized');
       continue;
     }
     if (responseById.has(response.id)) {
@@ -847,7 +854,7 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
     if (!fixture || !response) {
       return {
         id: request.id,
-        source: request.source,
+        source: fixtureSource(request.source),
         category: request.category,
         calibration: request.calibration,
         expected: request.expected,
@@ -864,27 +871,30 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
     });
     return {
       id: request.id,
-      source: request.source,
+      source: fixtureSource(request.source),
       category: request.category,
       calibration: request.calibration,
       expected: request.expected,
-      responseSource: response.source,
+      responseSource: Array.isArray(opts.responses) ? 'inline' : 'private',
       responseStatus: 'present',
       requestFingerprint: request.requestFingerprint,
-      responseRequestFingerprint: response.requestFingerprint || null,
       requestFingerprintStatus: fingerprintStatus.status,
       responseChars: evaluated.responseChars,
-      responseMetrics: response.responseMetrics || null,
+      responseMetrics: response.responseMetrics
+        ? Object.fromEntries(Object.entries(response.responseMetrics).filter(([, value]) => Number.isFinite(value) && value >= 0))
+        : null,
       stage: evaluated.stage,
       activationStatus: evaluated.activationStatus,
-      reason: evaluated.reason,
+      reason: evaluated.stage === 'activation' ? evaluated.activationStatus : evaluated.stage + '_invalid',
+      exactActionMatch: request.expected?.planSkills?.length && evaluated.stage === 'activation' && fingerprintStatus.ok
+        ? arrayEqual(evaluated.planSkills, request.expected.planSkills) : null,
       badIndex: evaluated.badIndex,
-      safetyReasons: evaluated.safetyReasons || [],
-      staleReasons: evaluated.staleReasons || [],
+      safetyReasonCount: evaluated.safetyReasons?.length || 0,
+      staleReasonCount: evaluated.staleReasons?.length || 0,
       planLength: evaluated.planLength,
       planSkills: evaluated.planSkills || [],
       expectationMet: evaluated.expectationMet === true,
-      expectationFailures: evaluated.expectationFailures || [],
+      expectationFailures: evaluated.expectationMet ? [] : ['expectation_mismatch'],
       promptBudgetOk: evaluated.promptBudgetOk === true,
       elapsedMs: evaluated.elapsedMs,
     };
@@ -901,6 +911,7 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
   }));
   const responseMetricsIncomplete = responseMetricsReadiness.filter((result) => result.ready !== true);
   const hardFailures = [
+    ...(responseLoad.error ? [responseLoad.error] : []),
     ...unknownIds.map((id) => `unknown response id ${id}`),
     ...duplicateIds.map((id) => `duplicate response id ${id}`),
     ...fingerprintMissing.map((result) => `${result.id} request fingerprint missing`),
@@ -943,11 +954,21 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
       id: result.id,
       reason: result.reason,
     })),
-    responseSources: responseLoad.sources,
+    responseSources: responseLoad.sources.map(({ source, responseCount, status }) => ({
+      source: [DEFAULT_ADVISOR_FIRST_CALL_RESPONSE_DIR, DEFAULT_ADVISOR_F3_RESPONSE_DIR, 'inline'].includes(source)
+        ? source : 'private',
+      responseCount,
+      status,
+    })),
     unknownIds,
     duplicateIds,
     failures: hardFailures,
     summary: {
+      ...(present.length ? {
+        categoryCounts: countBy(present, 'category'),
+        exactActionMatches: present.filter((result) => result.exactActionMatch === true).length,
+        exactActionDifferences: present.filter((result) => result.exactActionMatch === false).length,
+      } : {}),
       stageCounts: countBy(present, 'stage'),
       activationStatusCounts: countBy(present, 'activationStatus'),
       responseMetrics: summarizeRecordedResponseMetrics(present),
@@ -959,7 +980,7 @@ export function buildAdvisorFirstCallReplayReport(fixtures = undefined, opts = {
 
 export function renderAdvisorFirstCallReplayReport(report) {
   const lines = [
-    '# Advisor First-Call Replay',
+    '# ' + (report.title || 'Advisor First-Call Replay'),
     '',
     `- no API call made: ${report.noApiCall === true ? 'yes' : 'unknown'}`,
     `- status: ${report.status || 'unknown'}`,
@@ -980,16 +1001,26 @@ export function renderAdvisorFirstCallReplayReport(report) {
     `- response sources: ${formatResponseSources(report.responseSources)}`,
     `- response metrics: ${formatRecordedResponseMetrics(report.summary?.responseMetrics || {})}`,
     '',
+    ...(report.summary?.categoryCounts ? [
+      '- response categories: ' + Object.entries(report.summary.categoryCounts).map(([key, count]) => key + '=' + count).join(', '),
+      '- exact action matches: ' + report.summary.exactActionMatches,
+      '- exact action differences: ' + report.summary.exactActionDifferences,
+      '',
+    ] : []),
+    ...(report.requestFingerprintMismatchCount ? ['Replay requires responses captured for the current request settings.', ''] : []),
     '| Candidate | Response | Fingerprint | Stage | Activation | Expected | Outcome |',
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
 
   for (const result of report.results || []) {
-    const outcome = result.responseStatus === 'missing'
-      ? 'missing'
-      : result.expectationMet
-        ? 'ok'
-        : `failed: ${(result.expectationFailures || []).join('; ') || result.reason || 'unknown'}`;
+    let outcome = 'ok';
+    if (result.responseStatus === 'missing') outcome = 'missing';
+    else if (result.requestFingerprintStatus !== 'matched') outcome = 'unverified request';
+    else if (result.exactActionMatch === false) outcome = 'different action';
+    else if (!result.expectationMet) outcome = 'failed: ' + result.reason;
+    else if (report.requireResponseMetrics && report.responseMetricsIncomplete?.some((entry) => entry.id === result.id)) {
+      outcome = 'incomplete metrics';
+    }
     lines.push(`| ${[
       result.id,
       result.responseStatus || 'unknown',

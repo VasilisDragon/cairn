@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import {
   DEFAULT_ADVISOR_DRY_RUN_FIXTURE_DIR,
   DEFAULT_ADVISOR_FIRST_CALL_RESPONSE_DIR,
+  DEFAULT_ADVISOR_F3_RESPONSE_DIR,
+  loadAdvisorFirstCallResponseFile,
   buildAdvisorFirstCallReplayReport,
   buildAdvisorFirstCallRequestPack,
 } from './dry_run_calibration.js';
@@ -45,105 +48,119 @@ export async function runAdvisorFirstCallCapture(opts = {}) {
       },
     };
   }
-  if (typeof opts.complete !== 'function') {
-    return {
-      ...plan,
-      ok: false,
-      readyToExecute: false,
-      status: 'blocked',
-      failures: ['DeepSeek completion function is required for execute mode'],
-      capture: {
-        status: 'blocked',
-        wroteResponseFile: false,
-        responseFile: plan.responseFile,
-        responseCount: 0,
-        responseChars: [],
-        failures: ['DeepSeek completion function is required for execute mode'],
-      },
-    };
-  }
-
-  const writeResult = writeAdvisorFirstCallCaptureFiles(undefined, {
-    fixtureDir: plan.fixtureDir,
-    responseDir: plan.responseDir,
-    request: plan.requestDefaults,
-    firstCallReadinessRequirements: plan.firstCallReadinessRequirements,
-    responses: [],
-    writePrivateFiles: true,
-    root: opts.root || process.cwd(),
-  });
-  if (writeResult.ok !== true) {
-    return {
-      ...plan,
-      ok: false,
-      readyToExecute: false,
-      status: 'blocked',
-      failures: writeResult.failures || ['private capture file write failed'],
-      capture: {
-        status: 'private_capture_files_failed',
-        wroteResponseFile: false,
-        responseFile: plan.responseFile,
-        responseCount: 0,
-        responseChars: [],
-        failures: writeResult.failures || ['private capture file write failed'],
-      },
-    };
-  }
-
   const captured = [];
-  const failures = [];
-  for (const request of plan.requests) {
-    const started = Date.now();
-    try {
-      const completion = await opts.complete(
-        request.request.messages,
-        completionOptionsForRequest(request),
-        { id: request.id, request },
-      );
-      const latencyMs = Date.now() - started;
-      const capturedCompletion = normalizeCapturedCompletion(completion, {
-        latencyMs,
-        model: request.request?.model || plan.requestDefaults?.model || null,
-      });
-      captured.push({
-        id: request.id,
-        requestFingerprint: request.requestFingerprint,
-        rawResponse: capturedCompletion.rawResponse,
-        responseMetrics: capturedCompletion.responseMetrics,
-      });
-    } catch (err) {
-      failures.push(`${request.id} capture failed: ${sanitizeErrorMessage(err)}`);
-      break;
-    }
-  }
-
-  if (failures.length > 0) {
+  let attempted = false;
+  function failed(status, requestId, strictValidationPreview) {
+    const failures = [requestId ? requestId + ' ' + status : status];
     return {
       ...plan,
       ok: false,
+      noApiCall: !attempted,
       readyToExecute: false,
       status: 'blocked',
+      nextAction: 'fix_blocked_first_call_capture_run',
       failures,
       capture: {
-        status: 'capture_failed_before_private_response_write',
+        status,
         wroteResponseFile: false,
         responseFile: plan.responseFile,
         responseCount: captured.length,
         responseChars: captured.map((entry) => ({ id: entry.id, chars: entry.rawResponse.length })),
         failures,
       },
+      strictValidationPreview,
     };
   }
+  if (typeof opts.complete !== 'function') return failed('completion_unavailable');
 
-  const responseDoc = {
-    schemaVersion: 1,
-    generatedFrom: 'advisor explicit first-call capture run',
-    noApiCall: false,
-    capturedAt: new Date().toISOString(),
-    responses: captured,
+  const shared = {
+    fixtureDir: plan.fixtureDir,
+    responseDir: plan.responseDir,
+    request: plan.requestDefaults,
+    firstCallReadinessRequirements: plan.firstCallReadinessRequirements,
   };
-  fs.mkdirSync(path.dirname(plan.absoluteResponseFile), { recursive: true });
-  fs.writeFileSync(plan.absoluteResponseFile, JSON.stringify(responseDoc, null, 2) + '\n');
+  try {
+    const writeResult = writeAdvisorFirstCallCaptureFiles(undefined, {
+      ...shared,
+      responses: [],
+      writePrivateFiles: true,
+      writeResponseTemplate: false,
+      root: opts.root || process.cwd(),
+    });
+    if (!writeResult.ok) return failed('private_capture_files_failed');
+  } catch {
+    return failed('private_capture_files_failed');
+  }
+
+  for (const request of plan.requests) {
+    const started = Date.now();
+    let completion;
+    try {
+      attempted = true;
+      completion = await opts.complete(
+        request.request.messages,
+        completionOptionsForRequest(request),
+        { id: request.id, request },
+      );
+    } catch {
+      return failed('provider_request_failed', request.id);
+    }
+    try {
+      captured.push({
+        id: request.id,
+        requestFingerprint: request.requestFingerprint,
+        ...normalizeCapturedCompletion(completion, {
+          latencyMs: Date.now() - started,
+          model: request.request?.model || plan.requestDefaults?.model,
+        }),
+      });
+    } catch {
+      return failed('capture_processing_failed', request.id);
+    }
+  }
+
+  // Validate the attempted batch, never a previous capture still on disk.
+  const validation = { ...shared, responses: captured, requireCompleteResponses: true };
+  const strictIntake = buildAdvisorFirstCallResponseIntake(undefined, { ...validation, requireComplete: true });
+  const strictReplay = buildAdvisorFirstCallReplayReport(undefined, validation);
+  const strictMetricsReplay = buildAdvisorFirstCallReplayReport(undefined, { ...validation, requireResponseMetrics: true });
+  const strictValidationPreview = {
+    intakeStatus: strictIntake.status,
+    intakeOk: strictIntake.ok,
+    replayStatus: strictReplay.status,
+    replayOk: strictReplay.ok,
+    metricsReplayStatus: strictMetricsReplay.status,
+    metricsReplayOk: strictMetricsReplay.ok,
+    presentCount: strictReplay.presentCount,
+    missingCount: strictReplay.missingCount,
+    unexpectedOutcomes: strictReplay.unexpectedOutcomes,
+    promptBudgetViolations: strictReplay.promptBudgetViolations,
+    responseMetricsReadyCount: strictMetricsReplay.responseMetricsReadyCount,
+    responseMetricsIncompleteCount: strictMetricsReplay.responseMetricsIncompleteCount,
+    failures: [...new Set([...strictIntake.failures, ...strictMetricsReplay.failures])],
+  };
+  if (!strictIntake.ok || !strictReplay.ok || !strictMetricsReplay.ok) {
+    return failed('capture_validation_failed', null, strictValidationPreview);
+  }
+
+  // Another response may have appeared while we were waiting for the provider.
+  const conflict = checkResponseSiblings(plan.absoluteResponseFile);
+  if (conflict) return failed(conflict, null, strictValidationPreview);
+  const temporary = plan.absoluteResponseFile + '.' + randomUUID() + '.tmp';
+  try {
+    const responseDoc = {
+      schemaVersion: 1,
+      generatedFrom: 'advisor explicit first-call capture run',
+      noApiCall: false,
+      capturedAt: new Date().toISOString(),
+      responses: captured,
+    };
+    fs.writeFileSync(temporary, JSON.stringify(responseDoc, null, 2) + '\n', { flag: 'wx' });
+    fs.renameSync(temporary, plan.absoluteResponseFile);
+  } catch {
+    try { fs.rmSync(temporary, { force: true }); } catch { /* Do not publish filesystem details. */ }
+    return failed('private_response_write_failed', null, strictValidationPreview);
+  }
 
   const responseSummary = captured.map((entry) => {
     const metricsReadiness = capturedResponseMetricsReadiness(entry.responseMetrics);
@@ -157,8 +174,9 @@ export async function runAdvisorFirstCallCapture(opts = {}) {
       missingMetricFields: metricsReadiness.missingFields,
     };
   });
-  const publicReport = {
+  return {
     ...plan,
+    strictValidationPreview,
     ok: true,
     noApiCall: false,
     readyToExecute: false,
@@ -174,52 +192,6 @@ export async function runAdvisorFirstCallCapture(opts = {}) {
       failures: [],
     },
   };
-
-  const strictIntake = buildAdvisorFirstCallResponseIntake(undefined, {
-    fixtureDir: plan.fixtureDir,
-    responseDir: plan.responseDir,
-    request: plan.requestDefaults,
-    firstCallReadinessRequirements: plan.firstCallReadinessRequirements,
-    requireComplete: true,
-  });
-  const strictReplay = buildAdvisorFirstCallReplayReport(undefined, {
-    fixtureDir: plan.fixtureDir,
-    responseDir: plan.responseDir,
-    request: plan.requestDefaults,
-    firstCallReadinessRequirements: plan.firstCallReadinessRequirements,
-    requireCompleteResponses: true,
-  });
-  const strictMetricsReplay = buildAdvisorFirstCallReplayReport(undefined, {
-    fixtureDir: plan.fixtureDir,
-    responseDir: plan.responseDir,
-    request: plan.requestDefaults,
-    firstCallReadinessRequirements: plan.firstCallReadinessRequirements,
-    requireCompleteResponses: true,
-    requireResponseMetrics: true,
-  });
-
-  return {
-    ...publicReport,
-    strictValidationPreview: {
-      intakeStatus: strictIntake.status,
-      intakeOk: strictIntake.ok,
-      replayStatus: strictReplay.status,
-      replayOk: strictReplay.ok,
-      metricsReplayStatus: strictMetricsReplay.status,
-      metricsReplayOk: strictMetricsReplay.ok,
-      presentCount: strictReplay.presentCount,
-      missingCount: strictReplay.missingCount,
-      unexpectedOutcomes: strictReplay.unexpectedOutcomes,
-      promptBudgetViolations: strictReplay.promptBudgetViolations,
-      responseMetricsReadyCount: strictMetricsReplay.responseMetricsReadyCount,
-      responseMetricsIncompleteCount: strictMetricsReplay.responseMetricsIncompleteCount,
-      failures: [
-        ...(strictIntake.failures || []),
-        ...(strictReplay.failures || []),
-        ...(strictMetricsReplay.failures || []),
-      ],
-    },
-  };
 }
 
 export function buildAdvisorFirstCallCaptureRunPlan(env = process.env, opts = {}) {
@@ -232,29 +204,26 @@ export function buildAdvisorFirstCallCaptureRunPlan(env = process.env, opts = {}
   const responseFileName = DEFAULT_ADVISOR_FIRST_CALL_CAPTURE_FILES.responseTemplate;
   const absoluteResponseDir = path.resolve(root, responseDir);
   const absoluteResponseFile = path.join(absoluteResponseDir, responseFileName);
-  const responseFile = normalizeDisplayPath(path.relative(root, absoluteResponseFile));
+  const responseFile = normalizeDisplayPath(path.join(publicResponseDir(responseDir), responseFileName));
+  const conflict = overwrite ? checkResponseSiblings(absoluteResponseFile) : null;
   const sharedCalibrationOpts = {
     fixtureDir,
-    responseDir,
+    responseDir: absoluteResponseDir,
+    ...(overwrite && !conflict ? { responses: [] } : {}),
     request: opts.request,
     firstCallReadinessRequirements: opts.firstCallReadinessRequirements,
   };
   const requestPack = buildAdvisorFirstCallRequestPack(undefined, sharedCalibrationOpts);
-  const capturePack = buildAdvisorFirstCallCapturePack(undefined, overwrite
-    ? { ...sharedCalibrationOpts, responses: [] }
-    : sharedCalibrationOpts);
+  const capturePack = buildAdvisorFirstCallCapturePack(undefined, sharedCalibrationOpts);
   const responseIntake = buildAdvisorFirstCallResponseIntake(undefined, {
-    fixtureDir,
-    responseDir,
-    firstCallReadinessRequirements: opts.firstCallReadinessRequirements,
-    ...(overwrite ? { responses: [] } : {}),
+    ...sharedCalibrationOpts,
     requireComplete: false,
   });
   const reportChecks = opts.reportChecks || DEFAULT_ADVISOR_RESPONSE_CAPTURE_REPORTS
     .filter((check) => check.path !== 'reports/advisor-first-call.json');
   const captureGuard = opts.captureGuard || evaluateAdvisorResponseCaptureGuard({ root, responseDir, reportChecks });
   const outputStatus = inspectResponseOutputFile(absoluteResponseFile);
-  const responseInputSafety = summarizeCaptureInputSafety(responseIntake, responseFile);
+  const responseInputSafety = summarizeCaptureInputSafety(responseIntake, path.relative(process.cwd(), absoluteResponseFile), conflict);
   const preflight = executeRequested
     ? deepseekPreflight(env, { entrypoint: ADVISOR_FIRST_CALL_CAPTURE_ENTRYPOINT })
     : skippedPreflight();
@@ -275,7 +244,7 @@ export function buildAdvisorFirstCallCaptureRunPlan(env = process.env, opts = {}
       'private_capture_guard',
       captureGuard.ok === true,
       'private capture directory is ignored and public reports are raw-response-free',
-      `private capture guard blocked: ${(captureGuard.failures || []).join('; ') || 'unknown'}`,
+      'private_capture_guard_failed',
     ),
     criterion(
       'response_output_writable',
@@ -334,12 +303,13 @@ export function buildAdvisorFirstCallCaptureRunPlan(env = process.env, opts = {}
   }));
   const requestSummaries = normalizeAdvisorFirstCallRequestSummaries(requests);
 
+  const ok = executeRequested ? readyToExecute : capturePack.ok && outputStatus.ok && captureGuard.ok;
   return {
-    ok: executeRequested ? failures.length === 0 && readyToExecute : true,
+    ok,
     noApiCall: true,
     status: executeRequested
       ? readyToExecute ? 'ready_to_execute_first_call_capture' : 'blocked'
-      : 'capture_execution_not_requested',
+      : ok ? 'capture_execution_not_requested' : 'blocked',
     generatedFrom: 'advisor first-call capture run gate',
     entrypoint: ADVISOR_FIRST_CALL_CAPTURE_ENTRYPOINT,
     fixtureDir,
@@ -380,19 +350,40 @@ export function buildAdvisorFirstCallCaptureRunPlan(env = process.env, opts = {}
 }
 
 export function sanitizeAdvisorFirstCallCaptureRunPublicReport(report = {}) {
-  const {
-    absoluteResponseFile,
-    requests,
-    ...publicReport
-  } = report || {};
   const requestSummaries = normalizeAdvisorFirstCallRequestSummaries(
-    publicReport.requestSummaries || requests,
-    publicReport.requestIds,
+    report.requestSummaries || report.requests,
+    report.requestIds,
   );
-
+  const isDefaultFixture = report.fixtureDir === DEFAULT_ADVISOR_DRY_RUN_FIXTURE_DIR;
   return {
-    ...publicReport,
-    requestSummaries,
+    ok: report.ok,
+    noApiCall: report.noApiCall,
+    status: report.status,
+    generatedFrom: report.generatedFrom,
+    entrypoint: report.entrypoint,
+    fixtureDir: isDefaultFixture ? report.fixtureDir : 'fixtures',
+    responseDir: publicResponseDir(report.responseDir),
+    responseFile: report.responseFile,
+    executeRequested: report.executeRequested,
+    captureConfirmed: report.captureConfirmed,
+    overwrite: report.overwrite,
+    readyToExecute: report.readyToExecute,
+    requestCount: report.requestCount,
+    requestIds: report.requestIds,
+    requestSummaries: isDefaultFixture ? requestSummaries : requestSummaries.map((item) => ({ ...item, source: 'fixture' })),
+    requestDefaults: report.requestDefaults,
+    firstCallReadinessRequirements: report.firstCallReadinessRequirements,
+    responseIntake: report.responseIntake,
+    responseInputSafety: report.responseInputSafety,
+    captureGuard: report.captureGuard,
+    responseOutput: report.responseOutput,
+    preflight: report.preflight,
+    criteria: report.criteria,
+    failures: report.failures,
+    nextAction: report.nextAction,
+    commands: report.commands,
+    capture: report.capture,
+    strictValidationPreview: report.strictValidationPreview,
     runtimeRequestPayloadOmitted: true,
     runtimeRequestPayloadPolicy: 'chat request messages are runtime-only and are not written to public capture-run reports',
   };
@@ -462,6 +453,7 @@ export function renderAdvisorFirstCallCaptureRun(report) {
     ].join(' | ')} |`);
   }
 
+  if (report.replayStatus) lines.push('', '## Replay', '', '- status: ' + report.replayStatus);
   lines.push('', '## Capture', '');
   if (report.capture) {
     lines.push(`- status: ${report.capture.status || 'unknown'}`);
@@ -517,13 +509,7 @@ function normalizeCapturedCompletion(completion, fallback = {}) {
     const responseMetrics = mergeCapturedResponseMetrics(completion.responseMetrics, providerMetrics);
     return {
       rawResponse: stringifyCapturedContent(extractCapturedResponseContent(completion)),
-      responseMetrics: normalizeCapturedResponseMetrics(
-        responseMetrics,
-        {
-          ...fallback,
-          model: responseMetrics?.model || fallback.model,
-        },
-      ),
+      responseMetrics: normalizeCapturedResponseMetrics(responseMetrics, fallback),
     };
   }
   return {
@@ -558,7 +544,6 @@ function stringifyCapturedContent(value) {
 function normalizeProviderResponseMetrics(completion) {
   const usage = completion.usage && typeof completion.usage === 'object' ? completion.usage : {};
   const out = {};
-  if (typeof completion.model === 'string' && completion.model.trim()) out.model = completion.model.trim();
   const pairs = [
     ['prompt_tokens', 'promptTokens'],
     ['completion_tokens', 'completionTokens'],
@@ -582,19 +567,10 @@ function mergeCapturedResponseMetrics(explicitMetrics, providerMetrics) {
 }
 
 function normalizeCapturedResponseMetrics(metrics = null, fallback = {}) {
-  const source = typeof metrics?.source === 'string' && metrics.source.trim()
-    ? metrics.source.trim()
-    : 'first_gated_deepseek_call';
-  const provider = typeof metrics?.provider === 'string' && metrics.provider.trim()
-    ? metrics.provider.trim()
-    : 'deepseek';
-  const model = typeof metrics?.model === 'string' && metrics.model.trim()
-    ? metrics.model.trim()
-    : fallback.model;
   const out = {
-    source,
-    provider,
-    ...(model ? { model } : {}),
+    source: 'first_gated_deepseek_call',
+    provider: 'deepseek',
+    ...(fallback.model ? { model: fallback.model } : {}),
   };
   for (const field of ['latencyMs', 'promptTokens', 'completionTokens', 'totalTokens']) {
     const value = metrics?.[field] ?? (field === 'latencyMs' ? fallback.latencyMs : undefined);
@@ -632,6 +608,18 @@ function formatCapturedMetricsStatus(entry) {
   return `metrics missing ${missing}`;
 }
 
+// Replay reads every top-level JSON file. A full batch would duplicate any
+// valid sibling response and cannot repair a malformed sibling.
+function checkResponseSiblings(filePath) {
+  const directory = path.dirname(filePath);
+  try {
+    return fs.readdirSync(directory).some((name) => name.endsWith('.json') && name !== path.basename(filePath))
+      ? 'additional_response_files_present' : null;
+  } catch (error) {
+    return error.code === 'ENOENT' ? null : 'response_directory_unreadable';
+  }
+}
+
 function inspectResponseOutputFile(filePath) {
   if (!fs.existsSync(filePath)) {
     return {
@@ -644,8 +632,7 @@ function inspectResponseOutputFile(filePath) {
     };
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    const responses = Array.isArray(parsed.responses) ? parsed.responses : [parsed];
+    const responses = loadAdvisorFirstCallResponseFile(filePath);
     const counts = responses.reduce((summary, entry) => {
       const text = entry?.rawResponse === undefined ? '' : String(entry.rawResponse);
       return {
@@ -660,14 +647,14 @@ function inspectResponseOutputFile(filePath) {
       ...counts,
       failure: null,
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
       exists: true,
       responseCount: 0,
       nonEmptyResponseCount: 0,
       emptyResponseCount: 0,
-      failure: `response output file could not be parsed: ${err.message}`,
+      failure: 'response_file_invalid',
     };
   }
 }
@@ -702,8 +689,8 @@ function summarizePreflight(preflight) {
     entrypoint: preflight.entrypoint,
     gateOk: preflight.gate?.ok === true,
     apiKeyConfigured: preflight.config?.apiKeyConfigured === true,
-    baseUrl: preflight.config?.baseUrl || null,
-    model: preflight.config?.model || null,
+    baseUrl: null,
+    model: preflight.config?.model === 'deepseek-v4-pro' ? preflight.config.model : null,
     reasons: preflight.reasons || [],
   };
 }
@@ -717,11 +704,11 @@ function summarizeResponseIntake(report) {
     emptyCount: report.emptyCount,
     unknownCount: report.unknownCount,
     duplicateCount: report.duplicateCount,
-    failures: report.failures || [],
+    failures: report.failures?.length ? ['response_intake_failed'] : [],
   };
 }
 
-function summarizeCaptureInputSafety(report, outputResponseFile) {
+function summarizeCaptureInputSafety(report, outputResponseFile, conflict) {
   const outputPath = normalizeDisplayPath(outputResponseFile);
   const nonEmptyNonOutput = (report.results || [])
     .filter((result) => result.status === 'present')
@@ -729,8 +716,8 @@ function summarizeCaptureInputSafety(report, outputResponseFile) {
   const blockingFailures = (report.failures || [])
     .filter((failure) => !/ response is empty$/.test(failure));
   const failures = [
-    ...blockingFailures,
-    ...nonEmptyNonOutput.map((result) => `${result.id} already has a non-empty response in ${result.source}`),
+    ...(blockingFailures.length ? ['response_intake_failed'] : []),
+    ...(conflict || nonEmptyNonOutput.length ? [conflict || 'additional_response_files_present'] : []),
   ];
   const ok = failures.length === 0;
   return {
@@ -749,17 +736,17 @@ function summarizeCaptureGuard(report) {
   return {
     ok: report.ok,
     status: report.status,
-    responseDir: report.responseDir,
+    responseDir: publicResponseDir(report.responseDir),
     ignoredByGit: report.captureVisibility?.ignoredByGit ?? null,
     trackedCaptureFileCount: report.captureVisibility?.trackedCaptureFileCount ?? 0,
     visibleUntrackedCaptureFileCount: report.captureVisibility?.visibleUntrackedCaptureFileCount ?? 0,
-    failures: report.failures || [],
+    failures: report.failures?.length ? ['private_capture_guard_failed'] : [],
   };
 }
 
-function sanitizeErrorMessage(err) {
-  return String(err?.message || err || 'unknown error')
-    .replace(/sk-[A-Za-z0-9_-]+/g, 'sk-REDACTED');
+function publicResponseDir(value) {
+  return [DEFAULT_ADVISOR_FIRST_CALL_RESPONSE_DIR, DEFAULT_ADVISOR_F3_RESPONSE_DIR].includes(value)
+    ? value : 'private';
 }
 
 function normalizeDisplayPath(value) {

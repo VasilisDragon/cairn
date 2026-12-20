@@ -159,9 +159,9 @@ test('advisor first-call replay fails closed for bad, unknown, duplicate, or mis
   assert.equal(report.unknownCount, 1);
   assert.equal(report.duplicateCount, 1);
   assert.equal(report.unexpectedOutcomes, 1);
-  assert.deepEqual(report.unknownIds, ['unknown_candidate']);
+  assert.doesNotMatch(JSON.stringify(report), /unknown_candidate/);
   assert.deepEqual(report.duplicateIds, ['recorded_live_smoke_observe']);
-  assert.ok(report.failures.some((failure) => failure.includes('unknown response id unknown_candidate')));
+  assert.ok(report.failures.some((failure) => failure.includes('unknown response id')));
   assert.ok(report.failures.some((failure) => failure.includes('duplicate response id recorded_live_smoke_observe')));
   assert.ok(report.failures.some((failure) => failure.includes('recorded_live_smoke_observe expectation failed')));
 });

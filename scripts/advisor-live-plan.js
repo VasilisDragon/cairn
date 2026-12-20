@@ -401,7 +401,7 @@ export function updateAdvisorLivePlanReportFromRecord(report, record) {
     report.planner.lastAcceptedSteps = steps;
     report.planner.acceptedPlanCount = Number(report.planner.acceptedPlanCount || 0) + 1;
     updateWoodTargetsFromPlan(report, record.plan || []);
-  } else if (evt === 'plan.bad-json' || evt === 'plan.bad-shape' || evt === 'plan.invalid-skills') {
+  } else if (evt === 'plan.bad-json' || evt === 'plan.bad-shape' || evt === 'plan.invalid-skills' || evt === 'plan.no-progress') {
     markLatestAdvisorCallRejected(report, record);
   } else if (evt === 'goal.plan-activation-ok') {
     report.activation.accepted = true;

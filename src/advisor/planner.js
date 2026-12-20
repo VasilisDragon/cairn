@@ -1,5 +1,5 @@
 // Planner: calls the LLM, parses the JSON response, validates against the skill schema.
-// Retries on malformed output up to config.advisor.maxPlanRetries.
+// All repairs share config.advisor.maxPlanRetries.
 
 import config from '../config.js';
 import log from '../logger.js';
@@ -44,7 +44,7 @@ export function repairMessages(prev, errorReason, options) {
   return plannerMessages(userPromptRepair(prev, errorReason, options));
 }
 
-export function validatePlannerResponse(raw) {
+export function validatePlannerResponse(raw, { idlePlanFeedback } = {}) {
   const parsed = tryParse(raw);
   if (!parsed.ok) return { ok: false, stage: 'json', reason: parsed.reason };
   const ex = extractPlan(parsed.value);
@@ -58,10 +58,14 @@ export function validatePlannerResponse(raw) {
       badIndex: v.badIndex,
     };
   }
+  if (idlePlanFeedback && ex.plan.every((call) => call.skill === 'observe')) {
+    const reason = idlePlanFeedback(ex.plan);
+    if (reason) return { ok: false, stage: 'progress', reason };
+  }
   return { ok: true, plan: ex.plan, raw };
 }
 
-async function planLoop({ goal, initialUserMsg, label }) {
+async function planLoop({ goal, initialUserMsg, label, options }) {
   const [sys, initialUser] = plannerMessages(initialUserMsg);
   let userMsg = initialUser;
   const retries = config.advisor.maxPlanRetries ?? 2;
@@ -69,12 +73,14 @@ async function planLoop({ goal, initialUserMsg, label }) {
   for (let attempt = 0; attempt <= retries; attempt++) {
     const raw = await llmCall([sys, userMsg]);
     last = raw;
-    const validated = validatePlannerResponse(raw);
+    const validated = validatePlannerResponse(raw, options);
     if (!validated.ok) {
       if (validated.stage === 'json') {
         log.advisor.warn('plan.bad-json', { label, attempt, reason: validated.reason, raw: raw.slice(0, 200) });
       } else if (validated.stage === 'shape') {
         log.advisor.warn('plan.bad-shape', { label, attempt, reason: validated.reason });
+      } else if (validated.stage === 'progress') {
+        log.advisor.warn('plan.no-progress', { label, attempt, reason: validated.reason });
       } else {
         log.advisor.warn('plan.invalid-skills', { label, attempt, reason: validated.reason, badIndex: validated.badIndex });
       }
@@ -91,17 +97,19 @@ async function planLoop({ goal, initialUserMsg, label }) {
   return { ok: false, reason: `advisor produced invalid output ${retries + 1} times`, raw: last };
 }
 
-export async function plan(goal, snapshot) {
+export async function plan(goal, snapshot, options) {
   return planLoop({
     goal,
+    options,
     initialUserMsg: userPromptInitial(goal, snapshot),
     label: 'initial',
   });
 }
 
-export async function replan(goal, snapshot, lastFailure, remainingQueue) {
+export async function replan(goal, snapshot, lastFailure, remainingQueue, options) {
   return planLoop({
     goal,
+    options,
     initialUserMsg: userPromptReplan(goal, snapshot, lastFailure, remainingQueue),
     label: 'replan',
   });

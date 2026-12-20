@@ -447,6 +447,10 @@ and the [tracked item experiment](research/owned-drop/README.md).
 When can the bot reject a valid plan? The [advisor calibration cases](reports/README.md#advisor-calibration)
 show three plans stopped before the first skill ran and one interrupted by a fatal fall.
 
+The [six-case strategy replay](research/strategy/README.md#six-case-strategy-replay)
+shows how the original judge counted eight Eyes of Ender as sixteen.
+Run both scoring rules offline on the same six replies.
+
 ## Testing
 
 ```bash

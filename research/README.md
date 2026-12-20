@@ -14,6 +14,7 @@ CSVs without installing Minecraft or calling a model.
 | Did the bot start in the right place? | Of [840 navigation attempts](navigation/README.md), 400 had start logs. All 190 starts over 20 blocks off target failed. See also [which shaft trials count](navigation/README.md#which-shaft-trials-count). |
 | What does a 158/160 navigation result tell us? | [See which routes qualified](navigation/README.md#which-routes-made-it-into-the-test) and why three worlds ran out of eligible routes. |
 | Where did the Fabric missions stop? | Compare [30 fresh-world attempts](fabric/README.md) with [17 controlled workstation cases](fabric/README.md#seventeen-controlled-workstation-cases). |
+| Had the bot landed when mining resumed? | [Follow three interrupted jumps](fabric/landing/README.md) and account for a missing cobblestone. |
 | What did the bot actually hit? | [Check the first block in sight](../fabric-client/field-notes.md#did-the-bot-interact-with-the-right-block) and see why a successful click still needs verification. |
 | Can the bot find its way back after replacing a pickaxe? | [Follow a 49-cell trail](fabric/README.md#returning-to-the-mine-after-replacing-a-tool) and compare the controlled tests with five fresh worlds. |
 | Did the bot pick up the right log? | Follow a [tracked drop](owned-drop/README.md) and [a detour the bot abandoned](route-commitment/README.md). Both studies include synthetic Java examples. |

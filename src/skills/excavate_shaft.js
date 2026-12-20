@@ -86,13 +86,13 @@ export async function run(bot, params = {}, ctx = {}) {
       return await returnToSurface(bot, ctx, s, acq?.token);
     }
 
-    // Do not turn an interrupted, off-course landing into a fresh shaft entry.
-    if (s.phase === 'descend' && s.currentStep && s.targetY === targetY && s.direction === requestedDirection
+    // An interruption can displace the bot during a dig as well as a landing.
+    if (!s.returnedToSurface && s.currentStep && s.targetY === targetY && s.direction === requestedDirection
       && !currentMatchesStepResumePosition(currentFeet(bot), s.currentStep)) {
-      return landingFailure(bot, ctx, s.currentStep.down);
+      if (s.phase === 'descend') return landingFailure(bot, ctx, s.currentStep.down);
+      return failed(bot, ctx, 'cannot resume shaft dig away from the interrupted step');
     }
-    const wasFreshStart = !s.initialized || !inspectExcavationContinuity(s, currentFeet(bot)).ok;
-    if (shouldStabilizeBeforeDescent(bot, s)) {
+    if (!s.initialized || !inspectExcavationContinuity(s, currentFeet(bot)).ok) {
       const stabilized = await stabilizeVerticalPosition(bot, ctx, {
         reason: 'excavate_shaft.start',
         direction,
@@ -105,7 +105,12 @@ export async function run(bot, params = {}, ctx = {}) {
         enableStepUp: false,
       });
       if (stabilized.preempted) return preempted(bot, ctx, stabilized.reason);
-      if (!stabilized.ok) {
+      // Only a missing step-back cell can fall through to the wider entrance search.
+      // A rejected walk, failed inspection or interrupted shaft must stay failed.
+      const fromEdge = (!s.initialized || s.returnedToSurface)
+        && stabilized.state?.action === 'edge_stepback' && stabilized.state.edge.target === null
+        && bot.entity.onGround && hasLandingSupport(bot, bot.entity.position);
+      if (!stabilized.ok && !fromEdge) {
         return {
           ok: false,
           reason: `vertical stabilization failed before shaft start: ${stabilized.reason}`,
@@ -113,12 +118,8 @@ export async function run(bot, params = {}, ctx = {}) {
           verticalStabilization: stabilized,
         };
       }
-      s.startStabilization = stabilized;
-    }
-
-    const needsFreshStart = wasFreshStart || !s.initialized || !inspectExcavationContinuity(s, currentFeet(bot)).ok;
-    if (needsFreshStart) {
-      const staged = await stageToSafeShaftStart(bot, ctx, direction, acq?.token, targetY, maxDepth);
+      s.startStabilization = fromEdge ? { ...stabilized, deferredToShaftStartStaging: true } : stabilized;
+      const staged = await stageToSafeShaftStart(bot, ctx, direction, acq?.token, { targetY, maxDepth, fromEdge });
       if (staged.preempted) return preempted(bot, ctx, staged.reason);
       if (!staged.ok) {
         return {
@@ -237,12 +238,6 @@ export async function run(bot, params = {}, ctx = {}) {
   }
 }
 
-function shouldStabilizeBeforeDescent(bot, s) {
-  if (!s.initialized) return true;
-  const continuity = inspectExcavationContinuity(s, currentFeet(bot));
-  return !continuity.ok;
-}
-
 function prepareReturnState(s, active, dimension) {
   // A separate queued return has fresh call state. Progression can instead
   // supply the descent's own state, including a partially completed shaft.
@@ -346,10 +341,10 @@ async function moveOffStepDownTarget(bot, ctx, step, ownerToken) {
   return { ok: true, moved: true };
 }
 
-async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, targetY, maxDepth) {
+async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, options) {
   const origin = currentFeet(bot);
   const current = inspectShaftStart(bot, origin, direction, { currentFeet: origin });
-  if (current.ok) {
+  if (current.ok && !options.fromEdge) {
     return {
       ok: true,
       moved: false,
@@ -360,7 +355,7 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, targetY, m
       inspection: current,
     };
   }
-  if (shouldDeferStartFailureToShaftHazardScan(current)) {
+  if (!options.fromEdge && shouldDeferStartFailureToShaftHazardScan(current)) {
     return {
       ok: true,
       moved: false,
@@ -373,7 +368,7 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, targetY, m
     };
   }
 
-  const candidates = findShaftStartCandidates(bot, origin, direction, targetY, maxDepth);
+  const candidates = findShaftStartCandidates(bot, origin, direction, options);
   const walkFailures = [];
   for (const candidate of candidates) {
     const walked = await walkTo(bot, ctx, centerPosition(candidate.position), ownerToken, {
@@ -394,7 +389,7 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, targetY, m
       walkFailures.push({ position: candidate.position, arrived, reason: 'shaft start not reached' });
       continue;
     }
-    const arrivedInspection = inspectShaftStart(bot, arrived, direction, { currentFeet: arrived });
+    const arrivedInspection = inspectShaftStart(bot, arrived, direction);
     if (!arrivedInspection.ok) {
       walkFailures.push({
         position: candidate.position,
@@ -431,7 +426,7 @@ async function stageToSafeShaftStart(bot, ctx, direction, ownerToken, targetY, m
   };
 }
 
-function findShaftStartCandidates(bot, origin, direction, targetY, maxDepth) {
+function findShaftStartCandidates(bot, origin, direction, { targetY, maxDepth, fromEdge }) {
   const candidates = [];
   // An entrance must leave at least one descent step and still fit the depth budget.
   const minY = Math.max(origin.y - SHAFT_START_VERTICAL_SEARCH_RADIUS, targetY + 1);
@@ -439,6 +434,7 @@ function findShaftStartCandidates(bot, origin, direction, targetY, maxDepth) {
   for (let dx = -SHAFT_START_SEARCH_RADIUS; dx <= SHAFT_START_SEARCH_RADIUS; dx += 1) {
     for (let dz = -SHAFT_START_SEARCH_RADIUS; dz <= SHAFT_START_SEARCH_RADIUS; dz += 1) {
       if (dx === 0 && dz === 0) continue;
+      if (fromEdge && dx * direction.dx + dz * direction.dz > 0) continue;
       const distance = Math.abs(dx) + Math.abs(dz);
       if (distance > SHAFT_START_SEARCH_RADIUS) continue;
       for (let y = minY; y <= maxY; y += 1) {
@@ -764,9 +760,9 @@ function scanAheadForHazard(bot, start, direction, scanDepth) {
       if (hazardClass) {
         return {
           ok: false,
-          reason: `hazard ahead: ${block.name} at (${formatHazardPosition(probe.position)})`,
+          reason: `hazard ahead: ${block?.name ?? 'unknown'} at (${formatHazardPosition(probe.position)})`,
           hazardClass,
-          blockName: block.name,
+          blockName: block?.name ?? null,
           position: probe.position,
           role: probe.role,
           depth,

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DEFAULT_ADVISOR_FIRST_CALL_RESPONSE_DIR } from './dry_run_calibration.js';
+import { DEFAULT_ADVISOR_FIRST_CALL_RESPONSE_DIR, DEFAULT_ADVISOR_F3_RESPONSE_DIR } from './dry_run_calibration.js';
 export const DEFAULT_ADVISOR_RESPONSE_CAPTURE_REPORTS = Object.freeze([
   Object.freeze({ path: 'reports/advisor-dry-run.json' }),
   Object.freeze({ path: 'reports/advisor-first-call.json' }),
@@ -76,7 +76,7 @@ export function evaluateAdvisorResponseCaptureGuard(opts = {}) {
     ok,
     noApiCall: true,
     status: ok ? 'private_capture_guard_passed' : 'blocked',
-    responseDir,
+    responseDir: captureVisibility.responseDir,
     captureVisibility,
     reports,
     failures,
@@ -121,10 +121,12 @@ function inspectCaptureDirGitVisibility({
   gitRunner,
 }) {
   const normalized = normalizeRepoPath(root, responseDir);
+  const displayDir = [DEFAULT_ADVISOR_FIRST_CALL_RESPONSE_DIR, DEFAULT_ADVISOR_F3_RESPONSE_DIR].includes(responseDir)
+    ? responseDir : 'private';
   if (!normalized.insideRoot) {
     return {
       location: 'external_to_repo',
-      responseDir: normalized.displayPath,
+      responseDir: displayDir,
       ignoredByGit: null,
       trackedCaptureFileCount: 0,
       visibleUntrackedCaptureFileCount: 0,
@@ -143,22 +145,22 @@ function inspectCaptureDirGitVisibility({
   const failures = [];
 
   if (ignoreCheck.exitCode !== 0) {
-    failures.push(`${responseDir} is not ignored by git; add it to .gitignore before capturing real model responses`);
+    failures.push(`${displayDir} is not ignored by git; add it to .gitignore before capturing real model responses`);
   }
   if (trackedCheck.exitCode !== 0) {
-    failures.push(`git ls-files failed for ${responseDir}`);
+    failures.push(`git ls-files failed for ${displayDir}`);
   } else if (trackedCount > 0) {
-    failures.push(`${responseDir} has ${trackedCount} tracked capture file(s); remove them from the index before using real responses`);
+    failures.push(`${displayDir} has ${trackedCount} tracked capture file(s); remove them from the index before using real responses`);
   }
   if (visibleUntrackedCheck.exitCode !== 0) {
-    failures.push(`git untracked visibility check failed for ${responseDir}`);
+    failures.push(`git untracked visibility check failed for ${displayDir}`);
   } else if (visibleUntrackedCount > 0) {
-    failures.push(`${responseDir} has ${visibleUntrackedCount} visible untracked capture file(s); ignored private captures should not appear in git status`);
+    failures.push(`${displayDir} has ${visibleUntrackedCount} visible untracked capture file(s); ignored private captures should not appear in git status`);
   }
 
   return {
     location: 'inside_repo',
-    responseDir: gitPath,
+    responseDir: displayDir,
     ignoredByGit: ignoreCheck.exitCode === 0,
     trackedCaptureFileCount: trackedCount,
     visibleUntrackedCaptureFileCount: visibleUntrackedCount,

@@ -192,8 +192,10 @@ export function writeAdvisorFirstCallCaptureFiles(fixtures = undefined, opts = {
     wroteFiles.push(relativePath);
   }
 
-  wroteJson(path.join(absoluteDir, DEFAULT_ADVISOR_FIRST_CALL_CAPTURE_FILES.responseTemplate), responseTemplate.responseDocument);
-  wroteFiles.push(DEFAULT_ADVISOR_FIRST_CALL_CAPTURE_FILES.responseTemplate);
+  if (opts.writeResponseTemplate !== false) {
+    wroteJson(path.join(absoluteDir, DEFAULT_ADVISOR_FIRST_CALL_CAPTURE_FILES.responseTemplate), responseTemplate.responseDocument);
+    wroteFiles.push(DEFAULT_ADVISOR_FIRST_CALL_CAPTURE_FILES.responseTemplate);
+  }
 
   fs.writeFileSync(
     path.join(absoluteDir, DEFAULT_ADVISOR_FIRST_CALL_CAPTURE_FILES.readme),

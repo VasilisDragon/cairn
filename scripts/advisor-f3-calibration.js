@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { prepareFirstCallReport, writeFirstCallReports } from './advisor-report-writer.js';
 
 import {
   DEFAULT_ADVISOR_DRY_RUN_FIXTURE_DIR,
@@ -27,12 +27,6 @@ import {
 
 const ROOT = process.cwd();
 const REPORT_DIR = path.join(ROOT, 'reports');
-const F3_JSON_REPORT = path.join(REPORT_DIR, 'advisor-f3-calibration.json');
-const F3_MD_REPORT = path.join(REPORT_DIR, 'advisor-f3-calibration.md');
-const F3_REPLAY_JSON_REPORT = path.join(REPORT_DIR, 'advisor-f3-replay.json');
-const F3_REPLAY_MD_REPORT = path.join(REPORT_DIR, 'advisor-f3-replay.md');
-const F3_GUARD_JSON_REPORT = path.join(REPORT_DIR, 'advisor-f3-response-capture-guard.json');
-const F3_GUARD_MD_REPORT = path.join(REPORT_DIR, 'advisor-f3-response-capture-guard.md');
 
 const fixtureDir = process.env.MCBOT_ADVISOR_DRY_RUN_FIXTURE_DIR || DEFAULT_ADVISOR_DRY_RUN_FIXTURE_DIR;
 const responseDir = process.env.MCBOT_ADVISOR_F3_RESPONSE_DIR || DEFAULT_ADVISOR_F3_RESPONSE_DIR;
@@ -60,10 +54,10 @@ const sharedOpts = {
   firstCallReadinessRequirements: DEFAULT_ADVISOR_F3_CALIBRATION_READINESS,
 };
 
-let captureReport = buildAdvisorFirstCallCaptureRunPlan(runEnv, sharedOpts);
+let captureReport = await prepareFirstCallReport(buildAdvisorFirstCallCaptureRunPlan, runEnv, sharedOpts);
 if (captureReport.readyToExecute === true) {
   const { completeWithMetrics } = await import('../src/advisor/deepseek.js');
-  captureReport = await runAdvisorFirstCallCapture({
+  captureReport = await prepareFirstCallReport(runAdvisorFirstCallCapture, {
     ...sharedOpts,
     env: runEnv,
     execute: true,
@@ -71,13 +65,11 @@ if (captureReport.readyToExecute === true) {
   });
 }
 
-const publicCaptureReport = decorateF3CaptureReport(
-  sanitizeAdvisorFirstCallCaptureRunPublicReport(captureReport),
-);
 const requireComplete = envFlag('MCBOT_ADVISOR_F3_REQUIRE_RESPONSES')
   || captureReport.noApiCall === false
-  || (captureReport.responseOutput?.nonEmptyResponseCount || 0) >= DEFAULT_ADVISOR_F3_CALIBRATION_READINESS.minCandidates;
-const replay = buildAdvisorFirstCallReplayReport(undefined, {
+  || captureReport.responseIntake.presentCount > 0
+  || captureReport.responseOutput.nonEmptyResponseCount > 0;
+const replay = await prepareFirstCallReport(buildAdvisorFirstCallReplayReport, undefined, {
   fixtureDir,
   responseDir,
   request,
@@ -86,14 +78,14 @@ const replay = buildAdvisorFirstCallReplayReport(undefined, {
   requireResponseMetrics: requireComplete,
 });
 
-fs.mkdirSync(REPORT_DIR, { recursive: true });
-fs.writeFileSync(F3_JSON_REPORT, JSON.stringify(publicCaptureReport, null, 2) + '\n');
-fs.writeFileSync(F3_MD_REPORT, renderAdvisorFirstCallCaptureRun({
+const publicCaptureReport = decorateF3CaptureReport(
+  sanitizeAdvisorFirstCallCaptureRunPublicReport(captureReport),
+);
+writeFirstCallReports(REPORT_DIR, 'advisor-f3-calibration', publicCaptureReport, renderAdvisorFirstCallCaptureRun({
   ...publicCaptureReport,
   title: 'Advisor F3 Calibration',
 }));
-fs.writeFileSync(F3_REPLAY_JSON_REPORT, JSON.stringify(replay, null, 2) + '\n');
-fs.writeFileSync(F3_REPLAY_MD_REPORT, renderAdvisorFirstCallReplayReport({
+writeFirstCallReports(REPORT_DIR, 'advisor-f3-replay', replay, renderAdvisorFirstCallReplayReport({
   ...replay,
   title: 'Advisor F3 Replay',
 }));
@@ -103,24 +95,12 @@ const guard = evaluateAdvisorResponseCaptureGuard({
   responseDir,
   reportChecks: f3ReportChecks(),
 });
-fs.writeFileSync(F3_GUARD_JSON_REPORT, JSON.stringify(guard, null, 2) + '\n');
-fs.writeFileSync(F3_GUARD_MD_REPORT, renderAdvisorResponseCaptureGuard(guard));
-
-process.stdout.write(`advisor-f3-calibration: wrote ${path.relative(ROOT, F3_JSON_REPORT)} and ${path.relative(ROOT, F3_MD_REPORT)}\n`);
-process.stdout.write(`advisor-f3-calibration: wrote ${path.relative(ROOT, F3_REPLAY_JSON_REPORT)} and ${path.relative(ROOT, F3_REPLAY_MD_REPORT)}\n`);
-process.stdout.write(`advisor-f3-calibration: wrote ${path.relative(ROOT, F3_GUARD_JSON_REPORT)} and ${path.relative(ROOT, F3_GUARD_MD_REPORT)}\n`);
+writeFirstCallReports(REPORT_DIR, 'advisor-f3-response-capture-guard', guard, renderAdvisorResponseCaptureGuard(guard));
 if (captureReport.capture?.wroteResponseFile) {
-  process.stdout.write(`advisor-f3-calibration: wrote private response file ${captureReport.capture.responseFile}\n`);
+  process.stdout.write(`advisor-f3-calibration: wrote private response file\n`);
 }
 
-const ok = captureReport.noApiCall === false
-  ? captureReport.ok === true
-    && replay.ok === true
-    && replay.presentCount >= DEFAULT_ADVISOR_F3_CALIBRATION_READINESS.minCandidates
-    && replay.responseMetricsIncompleteCount === 0
-    && guard.ok === true
-  : captureReport.ok === true && guard.ok === true && (!requireComplete || replay.ok === true);
-process.exit(ok ? 0 : 1);
+process.exit(publicCaptureReport.ok && guard.ok ? 0 : 1);
 
 function envFlag(name) {
   return process.env[name] === '1';
@@ -137,7 +117,11 @@ function decorateF3CaptureReport(report) {
   return {
     ...report,
     profile: 'f3_five_response_calibration',
-    responseDir,
+    ok: report.ok && replay.ok,
+    status: replay.ok ? report.status : 'blocked',
+    failures: [...new Set([...report.failures, ...replay.failures])],
+    nextAction: replay.ok ? report.nextAction : 'review_blocked_f3_replay',
+    replayStatus: replay.status,
     minResponseCount: DEFAULT_ADVISOR_F3_CALIBRATION_READINESS.minCandidates,
     calibrationTiersRequired: DEFAULT_ADVISOR_F3_CALIBRATION_READINESS.requiredCalibrationTiers,
     commands: {

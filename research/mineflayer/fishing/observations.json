@@ -1,0 +1,112 @@
+[
+  {
+    "trace": "T069",
+    "targetCatches": 10,
+    "replanEvents": 6,
+    "failedResults": 7,
+    "queueFailures": 7,
+    "lastSkillOk": null,
+    "pickups": {},
+    "finalInventory": {"fishing_rod": 1},
+    "receipt": null
+  },
+  {
+    "trace": "T070",
+    "targetCatches": 10,
+    "replanEvents": 6,
+    "failedResults": 7,
+    "queueFailures": 7,
+    "lastSkillOk": null,
+    "pickups": {},
+    "finalInventory": {"fishing_rod": 1},
+    "receipt": null
+  },
+  {
+    "trace": "T071",
+    "targetCatches": 3,
+    "replanEvents": 4,
+    "failedResults": 4,
+    "queueFailures": 4,
+    "lastSkillOk": null,
+    "pickups": {"dirt": 1},
+    "finalInventory": {"dirt": 1, "fishing_rod": 1},
+    "receipt": null
+  },
+  {
+    "trace": "T072",
+    "targetCatches": 3,
+    "replanEvents": 3,
+    "failedResults": 3,
+    "queueFailures": 3,
+    "lastSkillOk": null,
+    "pickups": {"dirt": 1},
+    "finalInventory": {"dirt": 1, "fishing_rod": 1},
+    "receipt": null
+  },
+  {
+    "trace": "T073",
+    "targetCatches": 3,
+    "replanEvents": 1,
+    "failedResults": 1,
+    "queueFailures": 1,
+    "lastSkillOk": null,
+    "pickups": {"bamboo": 1, "cod": 1, "pufferfish": 1},
+    "finalInventory": null,
+    "receipt": null
+  },
+  {
+    "trace": "T074",
+    "targetCatches": 3,
+    "replanEvents": 6,
+    "failedResults": 7,
+    "queueFailures": 7,
+    "lastSkillOk": null,
+    "pickups": {"cod": 5, "salmon": 3},
+    "finalInventory": {"cod": 5, "fishing_rod": 1, "salmon": 3},
+    "receipt": null
+  },
+  {
+    "trace": "T075",
+    "targetCatches": 3,
+    "replanEvents": 3,
+    "failedResults": 3,
+    "queueFailures": 3,
+    "lastSkillOk": null,
+    "pickups": {"cod": 1, "leather": 1, "salmon": 1},
+    "finalInventory": {"fishing_rod": 1},
+    "receipt": {"caught": 3, "deposited": {"cod": 1, "leather": 1, "salmon": 1}}
+  },
+  {
+    "trace": "T076",
+    "targetCatches": 3,
+    "replanEvents": 3,
+    "failedResults": 3,
+    "queueFailures": 3,
+    "lastSkillOk": true,
+    "pickups": {"cod": 1, "pufferfish": 3, "salmon": 1},
+    "finalInventory": {"cod": 1, "fishing_rod": 1, "pufferfish": 1},
+    "receipt": {"caught": 3, "deposited": {"pufferfish": 2, "salmon": 1}}
+  },
+  {
+    "trace": "T077",
+    "targetCatches": 3,
+    "replanEvents": 1,
+    "failedResults": 1,
+    "queueFailures": 1,
+    "lastSkillOk": false,
+    "pickups": {"cod": 1, "pufferfish": 1},
+    "finalInventory": {"cod": 1, "fishing_rod": 1, "pufferfish": 1},
+    "receipt": null
+  },
+  {
+    "trace": "T078",
+    "targetCatches": 3,
+    "replanEvents": 0,
+    "failedResults": 0,
+    "queueFailures": 0,
+    "lastSkillOk": true,
+    "pickups": {"cod": 3},
+    "finalInventory": {"fishing_rod": 1},
+    "receipt": {"caught": 3, "deposited": {"cod": 3}}
+  }
+]

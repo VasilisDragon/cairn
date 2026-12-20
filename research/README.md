@@ -8,6 +8,7 @@ CSVs without installing Minecraft or calling a model.
 ## Choose a question
 
 | Question | What you can check |
+| Did the fish reach the chest? | [Reconcile ten fishing runs](mineflayer/fishing/README.md) using pickups, deposit receipts and final inventories. |
 | --- | --- |
 | What happened during 23 minutes of silence? | [Join four mission timelines](mineflayer/timeline/README.md) and see how seven failed skills produced fourteen notices. |
 | Which iron pickaxe runs counted? | [Follow all 28 attempts](../reports/overnight-phase2/iron-tier-reliability.md#follow-all-28-attempts) and see why five successes qualified. |
